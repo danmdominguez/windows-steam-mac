@@ -1,4 +1,6 @@
 .DS_Store
+__pycache__/
+*.pyc
 *.7z
 *.tar.gz
 *.tar.xz

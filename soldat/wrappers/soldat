@@ -1,0 +1,14 @@
+#!/bin/bash
+DIR="$(cd "$(dirname "$0")" && pwd)"
+RES="$DIR/../Resources"
+cd "$RES" || exit 1
+args=()
+for a in "$@"; do
+  # Launcher passes the whole join line as one argument.
+  read -r -a parts <<< "$a"
+  if [ ${#parts[@]} -eq 0 ]; then
+    continue
+  fi
+  args+=("${parts[@]}")
+done
+exec "$DIR/soldat.bin" "${args[@]}"

@@ -4,6 +4,7 @@ Run Windows Steam games on Apple Silicon Macs with SteamCMD, Wine Stable, and Go
 
 - [Intravenous](games/intravenous/) (Love2D, OpenGL)
 - [Forestrike](games/forestrike/) (Unity, Direct3D 11, SteamStub)
+- [Soldat](soldat/) (official Mac launcher, not the Windows Steam build)
 
 Formerly `play-windows-steam-games-on-mac`.
 
@@ -54,6 +55,15 @@ That downloads app `2325920` if needed, keeps the original Steam DLL, installs G
 
 Details: [games/forestrike/](games/forestrike/)
 
+## Soldat
+
+```bash
+./soldat/install.sh
+./soldat/launch.sh
+```
+
+That installs the official Mac launcher, copies the missing server maps and weapons from the Windows archive, patches bot joins, and opens the launcher. Details: [soldat/](soldat/)
+
 ## Other Windows Steam games
 
 Start with [docs/other-games.md](docs/other-games.md). The Intravenous and Forestrike scripts are complete for those two games. A different game still needs its own engine and graphics checks.
@@ -69,5 +79,6 @@ Start with [docs/other-games.md](docs/other-games.md). The Intravenous and Fores
 | `scripts/install-metalvulkan.sh` | Direct3D on Metal |
 | `games/intravenous/` | Intravenous notes, install, and launch |
 | `games/forestrike/` | Forestrike notes, install, and launch |
+| `soldat/` | Soldat Mac launcher notes, install, and launch |
 
 Game files stay in `~/Games/<GameName>` by default. Override with `GAME_ROOT` or `INSTALL_DIR`.

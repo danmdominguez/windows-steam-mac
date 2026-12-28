@@ -1,0 +1,15 @@
+#!/bin/bash
+DIR="$(cd "$(dirname "$0")" && pwd)"
+mkdir -p "$DIR/logs" "$DIR/logs/kills" "$DIR/maps"
+touch "$DIR/banned.txt" "$DIR/bannedhw.txt"
+cd "$DIR" || exit 1
+# Launcher passes "-net_port 23040" as one argument; this server wants -p.
+# Do not pass -k: that sets the join password, and the launcher joins with an empty password.
+PORT=23040
+if [ -f "$DIR/soldat.ini" ]; then
+  INI_PORT="$(awk -F= '/^Port=/{gsub(/\r/,"",$2); print $2; exit}' "$DIR/soldat.ini")"
+  if [ -n "$INI_PORT" ]; then
+    PORT="$INI_PORT"
+  fi
+fi
+exec "$DIR/soldatserver_x64.bin" -p "$PORT"

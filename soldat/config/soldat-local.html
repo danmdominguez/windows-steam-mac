@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Local Game</title>
+  <style>
+    html, body { margin: 0; height: 100%; }
+    body, #soldat-local-root { background: #d4d0c8; color: #000; font: 12px Tahoma, "MS Sans Serif", sans-serif; }
+    .win { display: flex; flex-direction: column; height: 100%; }
+    h1 { margin: 0; padding: 8px 10px 4px; font-size: 13px; font-weight: 700; }
+    .panel { flex: 1; overflow: auto; margin: 0 8px; border: 1px solid #808080; background: #fff; padding: 10px 12px; }
+    .row { display: flex; gap: 16px; align-items: flex-start; }
+    canvas { border: 1px solid #808080; background: #1c2430; image-rendering: pixelated; }
+    #local-map { width: 280px; height: 170px; }
+    .bot-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .bot-card { border: 1px solid #808080; background: #1c2430; color: #fff; padding: 4px; text-align: center; }
+    .bot-card canvas { width: 150px; height: 190px; display: block; }
+    .note { color: #333; }
+    .bar { display: flex; justify-content: flex-end; gap: 8px; padding: 8px; }
+    .bar button { min-width: 110px; font: inherit; padding: 3px 12px; }
+    .status { margin-right: auto; align-self: center; }
+    .err { color: #a00; }
+    pre { white-space: pre-wrap; background: #111; color: #ddd; padding: 8px; min-height: 80px; }
+  </style>
+</head>
+<body>
+  <div class="win" id="soldat-local-root">
+    <h1>Local Game</h1>
+    <div class="panel">
+      <div class="row">
+        <div>
+          <canvas id="local-map" width="280" height="170"></canvas>
+          <p class="note" id="local-summary"></p>
+        </div>
+        <div>
+          <div class="bot-row" id="bots-visual"></div>
+        </div>
+      </div>
+      <pre id="local-log">Server log appears here after Start.</pre>
+    </div>
+    <div class="bar">
+      <div class="status" id="status"></div>
+      <button type="button" id="start">Start</button>
+      <button type="button" id="kill">Kill</button>
+    </div>
+  </div>
+  <script src="soldat-config-core.js"></script>
+  <script src="soldat-gostek-preview.js"></script>
+  <script src="soldat-menu-visuals.js"></script>
+  <script>
+    var serverChild = null;
+    var clientChild = null;
+
+    function setStatus(text, isErr) {
+      var el = document.getElementById("status");
+      el.textContent = text;
+      el.className = "status" + (isErr ? " err" : "");
+    }
+
+    function paths() {
+      var resources = (typeof process !== "undefined" && process.resourcesPath) ? process.resourcesPath : "";
+      return SoldatConfig.pathsFromResources(resources);
+    }
+
+    function loadState() {
+      if (typeof require !== "function" || typeof process === "undefined" || !process.resourcesPath) {
+        return fetch("/api/config").then(function (res) { return res.json(); }).then(function (raw) {
+          var data = SoldatConfig.fillTeamBots(raw);
+          showState(data);
+          return data;
+        });
+      }
+      var fs = require("fs");
+      var resources = process.resourcesPath;
+      var data = SoldatConfig.fillTeamBots(SoldatConfig.load(fs, resources));
+      showState(data);
+      setStatus("Ready");
+      return data;
+    }
+
+    function showState(data) {
+      var maps = String(data.maps || "").split(/\n/).map(function (line) { return line.trim(); }).filter(Boolean);
+      var first = maps[0] || "Arena";
+      document.getElementById("local-summary").textContent =
+        (SoldatMenuVisuals.MODES[String(data.game.GameStyle)] || "Deathmatch") +
+        " on " + first + ". Alpha " + data.bots.Random_Bots_1 +
+        ", Bravo " + data.bots.Random_Bots_2 +
+        ", deathmatch " + data.bots.Random_Bots + ".";
+      SoldatMenuVisuals.loadMap(first).then(function (bytes) {
+        SoldatMenuVisuals.drawMap(document.getElementById("local-map"), SoldatMenuVisuals.parseMap(bytes));
+      }).catch(function (err) { setStatus(String(err.message || err), true); });
+      SoldatMenuVisuals.paintBots(document.getElementById("bots-visual"), data);
+    }
+
+    function appendLog(text) {
+      var el = document.getElementById("local-log");
+      el.textContent = (el.textContent + "\n" + text).slice(-4000);
+    }
+
+    function startGame() {
+      var path = require("path");
+      var fs = require("fs");
+      var execFile = require("child_process").execFile;
+      var data = loadState();
+      data = SoldatConfig.persistTeamBots(fs, process.resourcesPath, data);
+      var p = paths();
+      var macos = path.dirname(p.soldatIni);
+      fs.writeFileSync(path.join(macos, "banned.txt"), "");
+      fs.writeFileSync(path.join(macos, "bannedhw.txt"), "");
+      if (serverChild) serverChild.kill(9);
+      if (clientChild) clientChild.kill(9);
+      serverChild = execFile(path.join(macos, "soldatserver_x64"), [], function (err, stdout, stderr) {
+        appendLog(String(stdout || "") + String(stderr || "") + (err ? String(err) : ""));
+      });
+      if (serverChild.stdout) serverChild.stdout.on("data", function (chunk) { appendLog(String(chunk)); });
+      if (serverChild.stderr) serverChild.stderr.on("data", function (chunk) { appendLog(String(chunk)); });
+      setTimeout(function () {
+        clientChild = execFile(path.join(macos, "soldat"), ["-join 127.0.0.1 " + data.network.Port + " "], function (err, stdout, stderr) {
+          appendLog(String(stdout || "") + String(stderr || "") + (err ? String(err) : ""));
+        });
+      }, 800);
+      setStatus("Local game starting");
+    }
+
+    function killGame() {
+      if (clientChild) clientChild.kill(9);
+      if (serverChild) serverChild.kill(9);
+      clientChild = null;
+      serverChild = null;
+      setStatus("Stopped");
+    }
+
+    document.getElementById("start").addEventListener("click", function () {
+      try { startGame(); } catch (err) { setStatus(String(err.message || err), true); }
+    });
+    document.getElementById("kill").addEventListener("click", killGame);
+    try {
+      var loaded = loadState();
+      if (loaded && loaded.catch) loaded.catch(function (err) { setStatus(String(err.message || err), true); });
+      else setStatus("Ready");
+    } catch (err) { setStatus(String(err.message || err), true); }
+  </script>
+</body>
+</html>

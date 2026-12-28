@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Soldat Configuration</title>
+  <style>
+    html, body { margin: 0; height: 100%; }
+    body, #soldat-config-overlay { background: #d4d0c8; color: #000; font: 12px Tahoma, "MS Sans Serif", sans-serif; }
+    .win { display: flex; flex-direction: column; height: 100%; }
+    h1 { margin: 0; padding: 8px 10px 4px; font-size: 13px; font-weight: 700; }
+    .tabs { display: flex; gap: 2px; padding: 0 8px; }
+    .tabs button { border: 1px solid #808080; border-bottom: 0; background: #d4d0c8; padding: 4px 10px; font: inherit; }
+    .tabs button.active { background: #fff; font-weight: 700; position: relative; top: 1px; }
+    .panel { flex: 1; overflow: auto; margin: 0 8px; border: 1px solid #808080; background: #fff; padding: 10px 12px; }
+    .page { display: none; }
+    .page.active { display: block; }
+    .grid { display: grid; grid-template-columns: 180px 1fr; gap: 6px 10px; align-items: center; max-width: 640px; }
+    label { }
+    input[type=text], input[type=number], select, textarea { font: inherit; border: 1px solid #808080; padding: 2px 4px; width: 100%; box-sizing: border-box; }
+    textarea { min-height: 220px; }
+    .checks { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 16px; margin-top: 8px; }
+    .checks label { display: flex; gap: 6px; align-items: center; }
+    .note { margin: 8px 0 0; color: #333; }
+    .player-layout, .menu-layout { display: flex; gap: 16px; align-items: flex-start; }
+    .player-preview { width: 220px; flex: 0 0 220px; }
+    .player-preview canvas, .menu-visual canvas { border: 1px solid #808080; background: #1c2430; image-rendering: pixelated; }
+    .player-preview canvas { width: 220px; height: 280px; }
+    .menu-visual { width: 240px; flex: 0 0 240px; }
+    .menu-visual canvas { width: 240px; height: 150px; }
+    .menu-layout .grid, .menu-layout .stack { flex: 1; }
+    .gun-row, .bot-row, .map-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+    .gun-card, .bot-card, .map-card { border: 1px solid #808080; background: #1c2430; color: #fff; padding: 4px; text-align: center; }
+    .gun-card { width: 72px; height: 40px; display: flex; align-items: center; justify-content: center; }
+    .gun-card img { max-width: 68px; max-height: 32px; image-rendering: pixelated; }
+    .gun-card.off { opacity: 0.28; }
+    .bot-card canvas { width: 150px; height: 190px; display: block; }
+    .map-card canvas { width: 180px; height: 110px; display: block; }
+    .net-card { border: 1px solid #808080; background: #1c2430; color: #fff; padding: 12px; line-height: 1.5; }
+    .key-row { display: flex; gap: 4px; margin: 4px 0; }
+    .key { min-width: 28px; padding: 6px 4px; border: 1px solid #808080; background: #eee; text-align: center; }
+    .key.bound { background: #3d6b4f; color: #fff; }
+    .color-row { display: flex; gap: 6px; align-items: center; }
+    .color-row input[type=color] { width: 36px; height: 22px; padding: 0; border: 1px solid #808080; background: #fff; }
+    .player-layout .grid { flex: 1; }
+    .bar { display: flex; justify-content: flex-end; gap: 8px; padding: 8px; }
+    .bar button { min-width: 78px; font: inherit; padding: 3px 12px; }
+    .status { margin-right: auto; align-self: center; }
+    .err { color: #a00; }
+  </style>
+</head>
+<body>
+  <div class="win">
+    <h1>Soldat Configuration</h1>
+    <div class="tabs" id="tabs"></div>
+    <div class="panel" id="panel"></div>
+    <div class="bar">
+      <div class="status" id="status"></div>
+      <button type="button" id="reload">Reload</button>
+      <button type="button" id="save">OK</button>
+    </div>
+  </div>
+  <script src="soldat-config-core.js"></script>
+  <script src="soldat-gostek-preview.js"></script>
+  <script src="soldat-menu-visuals.js"></script>
+  <script>
+    const TABS = ["Game", "Graphics", "Sound", "Network", "Player", "Controls", "Bots", "Maps"];
+    const WEAPONS = ["Desert Eagles","HK MP5","AK-74","Steyr AUG","Spas-12","Ruger 77","M79","Barrett M82A1","Minimi","Minigun","USSOCOM","Combat Knife","Chainsaw","LAW"];
+    const state = { data: null, tab: "Game" };
+
+    function resourcesPath() {
+      if (window.SOLDAT_RESOURCES) return window.SOLDAT_RESOURCES;
+      if (typeof process !== "undefined" && process.resourcesPath) return process.resourcesPath;
+      return "";
+    }
+
+    function fsApi() {
+      if (typeof require === "function") return require("fs");
+      return null;
+    }
+
+    function field(label, id, value, type) {
+      return "<label for='" + id + "'>" + label + "</label><input id='" + id + "' type='" + (type || "text") + "' value='" + escapeAttr(value) + "'>";
+    }
+    function headStyleValue(value) {
+      var n = Number(value);
+      if (n === 34) return "1";
+      if (n === 124) return "2";
+      return String(value);
+    }
+    function colorField(label, id, value) {
+      var hex = SoldatGostekPreview.parseColor(value).hex;
+      return "<label for='" + id + "'>" + label + "</label><div class='color-row'><input id='" + id + "_pick' type='color' value='" + hex + "' data-color='" + id + "'><input id='" + id + "' type='text' value='" + escapeAttr(value) + "'></div>";
+    }
+    function currentPlayer() {
+      collect();
+      return state.data.player;
+    }
+    function refreshPreview() {
+      var canvas = document.getElementById("player-preview");
+      if (!canvas || !window.SoldatGostekPreview) return;
+      SoldatGostekPreview.loadAll().then(function () {
+        SoldatGostekPreview.draw(canvas, currentPlayer());
+      }).catch(function (err) {
+        setStatus(String(err.message || err), true);
+      });
+    }
+    function select(label, id, value, options) {
+      return "<label for='" + id + "'>" + label + "</label><select id='" + id + "'>" + options.map(function (opt) {
+        return "<option value='" + escapeAttr(opt[0]) + "'" + (String(opt[0]) === String(value) ? " selected" : "") + ">" + opt[1] + "</option>";
+      }).join("") + "</select>";
+    }
+    function check(id, label, value) {
+      return "<label><input id='" + id + "' type='checkbox'" + (String(value) === "1" ? " checked" : "") + "> " + label + "</label>";
+    }
+    function escapeAttr(value) {
+      return String(value == null ? "" : value).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+    }
+    function val(id) { return document.getElementById(id).value; }
+    function checked(id) { return document.getElementById(id).checked ? "1" : "0"; }
+
+    function renderTabs() {
+      document.getElementById("tabs").innerHTML = TABS.map(function (name) {
+        return "<button type='button' data-tab='" + name + "' class='" + (state.tab === name ? "active" : "") + "'>" + name + "</button>";
+      }).join("");
+    }
+
+    function render() {
+      const d = state.data;
+      renderTabs();
+      let html = "";
+      if (state.tab === "Game") {
+        html = "<div class='menu-layout'><div class='menu-visual'><div class='net-card' id='game-mode'></div><div class='gun-row' id='game-visual'></div></div><div class='stack'><div class='grid'>" +
+          select("Game style", "GameStyle", d.game.GameStyle, [["0","Deathmatch"],["1","Pointmatch"],["2","Teammatch"],["3","Capture the Flag"],["4","Rambomatch"],["5","Infiltration"],["6","Hold the Flag"]]) +
+          field("Time limit (minutes)", "Time_Limit", d.game.Time_Limit, "number") +
+          field("Respawn time (ticks)", "Respawn_Time", d.game.Respawn_Time, "number") +
+          field("Deathmatch limit", "Deathmatch_Limit", d.game.Deathmatch_Limit, "number") +
+          field("Pointmatch limit", "Pointmatch_Limit", d.game.Pointmatch_Limit, "number") +
+          field("Teammatch limit", "Teammatch_Limit", d.game.Teammatch_Limit, "number") +
+          field("Capture limit", "Capture_Limit", d.game.Capture_Limit, "number") +
+          field("Rambomatch limit", "Rambomatch_Limit", d.game.Rambomatch_Limit, "number") +
+          field("Infiltration limit", "Infiltration_Limit", d.game.Infiltration_Limit, "number") +
+          field("Hold the Flag limit", "Hold_Limit", d.game.Hold_Limit, "number") +
+          field("Bonus frequency (0-5)", "Bonus_Frequency", d.game.Bonus_Frequency, "number") +
+          field("Max grenades", "Max_Grenades", d.game.Max_Grenades, "number") +
+          "</div><div class='checks'>" +
+          check("Friendly_Fire", "Friendly fire", d.game.Friendly_Fire) +
+          check("Bonus_FlameGod", "Flame god bonus", d.game.Bonus_FlameGod) +
+          check("Bonus_Predator", "Predator bonus", d.game.Bonus_Predator) +
+          check("Bonus_Berserker", "Berserker bonus", d.game.Bonus_Berserker) +
+          check("Bonus_Vest", "Vest bonus", d.game.Bonus_Vest) +
+          check("Bonus_Cluster", "Cluster grenade bonus", d.game.Bonus_Cluster) +
+          check("Stationary_Guns", "Stationary guns", d.game.Stationary_Guns) +
+          check("Survival_Mode", "Survival mode", d.game.Survival_Mode) +
+          check("Realistic_Mode", "Realistic mode", d.game.Realistic_Mode) +
+          check("Weapons_Mode", "Advance mode", d.game.Weapons_Mode) +
+          check("Guns_Collide", "Guns collide", d.game.Guns_Collide) +
+          check("Kits_Collide", "Kits collide", d.game.Kits_Collide) +
+          check("Loop_Maps", "Loop maps", d.game.Loop_Maps) +
+          "</div><div class='checks'>" +
+          WEAPONS.map(function (name, i) { return check("Weapon_" + (i + 1), name, d.game["Weapon_" + (i + 1)]); }).join("") +
+          "</div><p class='note'>Game, bonus, and weapon settings are saved to soldat.ini, the same file Windows config.exe writes. They apply the next time the dedicated server starts.</p></div></div>";
+      } else if (state.tab === "Graphics") {
+        html = "<div class='menu-layout'><div class='menu-visual'><canvas id='graphics-visual' width='240' height='150'></canvas></div><div class='stack'><div class='grid'>" +
+          select("Window mode", "Fullscreen", d.graphics.Fullscreen, [["0","Windowed"],["1","Fullscreen"],["2","Fullscreen window"]]) +
+          field("Screen width", "Screen_Width", d.graphics.Screen_Width, "number") +
+          field("Screen height", "Screen_Height", d.graphics.Screen_Height, "number") +
+          field("Scale interface", "Scale_Interface", d.graphics.Scale_Interface) +
+          field("Mouse sensitivity", "Mouse_Sensitivity", d.graphics.Mouse_Sensitivity, "number") +
+          field("Max framerate", "Max_Framerate", d.graphics.Max_Framerate, "number") +
+          select("Vertical sync", "Swap_Effect", d.graphics.Swap_Effect, [["0","Off"],["1","On"],["-1","Late swap tearing"]]) +
+          select("Texture filter", "Texture_Filter", d.graphics.Texture_Filter, [["1","Nearest"],["2","Linear"]]) +
+          field("Max particles", "Max_Particles", d.graphics.Max_Particles, "number") +
+          "</div><div class='checks'>" +
+          check("Fps_Limit", "FPS limit", d.graphics.Fps_Limit) +
+          check("Weather", "Weather effects", d.graphics.Weather) +
+          check("Mipmapping", "Mipmapping", d.graphics.Mipmapping) +
+          check("Smooth_Edges", "Smooth edges", d.graphics.Smooth_Edges) +
+          check("Enable_Animations", "Animated scenery", d.graphics.Enable_Animations) +
+          check("Render_Background", "Background scenery", d.graphics.Render_Background) +
+          check("Compatibility", "Video compatibility", d.graphics.Compatibility) +
+          check("Dithering", "Dithering", d.graphics.Dithering) +
+          check("Player_Indicator", "Player indicator", d.graphics.Player_Indicator) +
+          "</div><p class='note'>Graphics and player settings are saved to the Mac client config. Use 1600 x 900 on this display so the window is not cut off.</p></div></div>";
+      } else if (state.tab === "Sound") {
+        html = "<div class='menu-layout'><div class='menu-visual'><canvas id='sound-visual' width='240' height='150'></canvas></div><div class='stack'><div class='grid'>" +
+          field("Sound volume", "Volume", d.sound.Volume, "number") +
+          field("Music volume", "Music_Volume", d.sound.Music_Volume, "number") +
+          "</div><div class='checks'>" + check("Play_Music", "Play music", d.sound.Play_Music) + "</div></div></div>";
+      } else if (state.tab === "Network") {
+        html = "<div class='menu-layout'><div class='menu-visual' id='network-visual'></div><div class='stack'><div class='grid'>" +
+          field("Server name", "Server_Name", d.network.Server_Name) +
+          field("Game port", "Port", d.network.Port, "number") +
+          field("Max players", "Max_Players", d.network.Max_Players, "number") +
+          field("Game password", "Game_Password", d.network.Game_Password) +
+          field("Admin password", "Admin_Password", d.network.Admin_Password) +
+          select("Connection", "Connection", d.network.Connection, [["LAN","LAN"],["Internet","Internet"]]) +
+          field("Max ping", "Max_Ping", d.network.Max_Ping, "number") +
+          field("Greeting message", "Greeting_Message", d.network.Greeting_Message) +
+          select("Internet connection", "Internet_Connection", d.network.Internet_Connection, [["1","Modem"],["2","DSL"],["3","T1"]]) +
+          "</div><div class='checks'>" +
+          check("Lobby_Register", "Register in lobby", d.network.Lobby_Register) +
+          check("Balance_Teams", "Balance teams", d.network.Balance_Teams) +
+          "</div><p class='note'>Leave the game password empty for a local game. The launcher joins with an empty password.</p></div></div>";
+      } else if (state.tab === "Player") {
+        html = "<div class='player-layout'><div class='player-preview'><canvas id='player-preview' width='220' height='280'></canvas></div><div class='grid'>" +
+          field("Name", "Name", d.player.Name) +
+          colorField("Skin color", "Skin_Color", d.player.Skin_Color) +
+          colorField("Shirt color", "Main_Color", d.player.Main_Color) +
+          colorField("Pants color", "Pants_Color", d.player.Pants_Color) +
+          colorField("Hair color", "Hair_Color", d.player.Hair_Color) +
+          colorField("Jet color", "Jet_Color", d.player.Jet_Color) +
+          select("Hair style", "Hair_Style", d.player.Hair_Style, [["0","None"],["1","Dreadlocks"],["2","Punk"],["3","Mr. T"],["4","Normal"]]) +
+          select("Headgear", "Head_Style", headStyleValue(d.player.Head_Style), [["0","None"],["1","Helmet"],["2","Hat"]]) +
+          select("Chain style", "Chain_Style", d.player.Chain_Style, [["0","None"],["1","Dog tags"],["2","Gold"]]) +
+          select("Secondary weapon", "Sec_Weapon", d.player.Sec_Weapon, [["0","Desert Eagles"],["1","HK MP5"],["2","AK-74"],["3","Steyr AUG"],["4","Spas-12"],["5","Ruger 77"]]) +
+          "</div></div><p class='note'>The figure updates as you change colors, hair, headgear, chain, and the secondary weapon.</p>";
+      } else if (state.tab === "Controls") {
+        html = "<div class='menu-layout'><div class='menu-visual' id='controls-visual'></div><div class='stack'><div class='grid'>" + SoldatConfig.CONTROL_BINDS.map(function (item) {
+          return field(item.label, "ctl_" + item.ini, d.controls[item.ini]);
+        }).join("") + "</div><p class='note'>Use the Mac key names: A, W, MOUSE1, MOUSE3, TAB. Bound keys are highlighted.</p></div></div>";
+      } else if (state.tab === "Bots") {
+        html = "<div class='bot-row' id='bots-visual'></div><div class='grid'>" +
+          select("Difficulty", "Difficulty", d.bots.Difficulty, [["300","Stupid"],["200","Poor"],["100","Normal"],["50","Hard"],["10","Impossible"]]) +
+          field("Bots in deathmatch", "Random_Bots", d.bots.Random_Bots, "number") +
+          field("Alpha bots", "Random_Bots_1", d.bots.Random_Bots_1, "number") +
+          field("Bravo bots", "Random_Bots_2", d.bots.Random_Bots_2, "number") +
+          field("Charlie bots", "Random_Bots_3", d.bots.Random_Bots_3, "number") +
+          field("Delta bots", "Random_Bots_4", d.bots.Random_Bots_4, "number") +
+          "</div><div class='checks'>" + check("BotChat", "Bot chat", d.bots.Chat) +
+          "</div><p class='note'>Capture the Flag and the other team games use Alpha and Bravo counts. Deathmatch uses the deathmatch count. The figures above are the bots this mode will add.</p>";
+      } else if (state.tab === "Maps") {
+        html = "<div class='map-row' id='maps-visual'></div><label for='maps'>Map rotation, one map name per line</label><textarea id='maps'>" + escapeAttr(d.maps) + "</textarea>";
+      }
+      document.getElementById("panel").innerHTML = "<div class='page active'>" + html + "</div>";
+      if (state.tab === "Player") {
+        document.getElementById("panel").querySelectorAll("input, select").forEach(function (el) {
+          el.addEventListener("input", function () {
+            if (el.type === "color") {
+              var target = document.getElementById(el.getAttribute("data-color"));
+              if (target) target.value = SoldatGostekPreview.toSoldatColor(el.value);
+            } else if (el.id && document.getElementById(el.id + "_pick")) {
+              document.getElementById(el.id + "_pick").value = SoldatGostekPreview.parseColor(el.value).hex;
+            }
+            refreshPreview();
+          });
+          el.addEventListener("change", refreshPreview);
+        });
+        refreshPreview();
+      } else if (window.SoldatMenuVisuals) {
+        var mode = document.getElementById("game-mode");
+        if (mode) mode.innerHTML = "<strong>" + (SoldatMenuVisuals.MODES[String(d.game.GameStyle)] || "Deathmatch") + "</strong><div>Limit and weapons for the next local game</div>";
+        document.getElementById("panel").querySelectorAll("input, select, textarea").forEach(function (el) {
+          el.addEventListener("input", function () {
+            SoldatMenuVisuals.refresh(state.tab, collect());
+          });
+          el.addEventListener("change", function () {
+            SoldatMenuVisuals.refresh(state.tab, collect());
+          });
+        });
+        SoldatMenuVisuals.refresh(state.tab, d);
+      }
+    }
+
+    function collect() {
+      const d = JSON.parse(JSON.stringify(state.data));
+      function take(group, keys) {
+        keys.forEach(function (key) {
+          const el = document.getElementById(key);
+          if (el) d[group][key] = el.value;
+        });
+      }
+      function takeChecks(group, keys) {
+        keys.forEach(function (key) {
+          const el = document.getElementById(key);
+          if (el) d[group][key] = el.checked ? "1" : "0";
+        });
+      }
+      if (state.tab === "Game") {
+        take("game", ["GameStyle","Time_Limit","Respawn_Time","Deathmatch_Limit","Pointmatch_Limit","Teammatch_Limit","Capture_Limit","Rambomatch_Limit","Infiltration_Limit","Hold_Limit","Bonus_Frequency","Max_Grenades"]);
+        takeChecks("game", ["Friendly_Fire","Bonus_FlameGod","Bonus_Predator","Bonus_Berserker","Bonus_Vest","Bonus_Cluster","Stationary_Guns","Survival_Mode","Realistic_Mode","Weapons_Mode","Guns_Collide","Kits_Collide","Loop_Maps"]);
+        for (let i = 1; i <= 14; i++) takeChecks("game", ["Weapon_" + i]);
+      } else if (state.tab === "Graphics") {
+        take("graphics", ["Fullscreen","Screen_Width","Screen_Height","Scale_Interface","Mouse_Sensitivity","Max_Framerate","Swap_Effect","Texture_Filter","Max_Particles"]);
+        takeChecks("graphics", ["Fps_Limit","Weather","Mipmapping","Smooth_Edges","Enable_Animations","Render_Background","Compatibility","Dithering","Player_Indicator"]);
+      } else if (state.tab === "Sound") {
+        take("sound", ["Volume","Music_Volume"]);
+        takeChecks("sound", ["Play_Music"]);
+      } else if (state.tab === "Network") {
+        take("network", ["Server_Name","Port","Max_Players","Game_Password","Admin_Password","Connection","Max_Ping","Greeting_Message","Internet_Connection"]);
+        takeChecks("network", ["Lobby_Register","Balance_Teams"]);
+      } else if (state.tab === "Player") {
+        take("player", ["Name","Skin_Color","Main_Color","Pants_Color","Hair_Color","Jet_Color","Hair_Style","Head_Style","Chain_Style","Sec_Weapon"]);
+      } else if (state.tab === "Controls") {
+        SoldatConfig.CONTROL_BINDS.forEach(function (item) {
+          const el = document.getElementById("ctl_" + item.ini);
+          if (el) d.controls[item.ini] = el.value;
+        });
+      } else if (state.tab === "Bots") {
+        take("bots", ["Difficulty","Random_Bots","Random_Bots_1","Random_Bots_2","Random_Bots_3","Random_Bots_4"]);
+        const chat = document.getElementById("BotChat");
+        if (chat) d.bots.Chat = chat.checked ? "1" : "0";
+      } else if (state.tab === "Maps") {
+        d.maps = document.getElementById("maps").value;
+      }
+      state.data = d;
+      return d;
+    }
+
+    function setStatus(text, isErr) {
+      const el = document.getElementById("status");
+      el.textContent = text;
+      el.className = "status" + (isErr ? " err" : "");
+    }
+
+    async function loadData() {
+      const fs = fsApi();
+      if (fs) {
+        state.data = SoldatConfig.fillTeamBots(SoldatConfig.load(fs, resourcesPath()));
+      } else {
+        const res = await fetch("/api/config");
+        if (!res.ok) throw new Error(await res.text());
+        state.data = SoldatConfig.fillTeamBots(await res.json());
+      }
+      render();
+      setStatus("Loaded");
+    }
+
+    async function saveData() {
+      collect();
+      const fs = fsApi();
+      if (fs) {
+        state.data = SoldatConfig.save(fs, resourcesPath(), state.data);
+      } else {
+        const res = await fetch("/api/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(state.data) });
+        if (!res.ok) throw new Error(await res.text());
+        state.data = await res.json();
+      }
+      render();
+      setStatus("Saved");
+    }
+
+    document.getElementById("tabs").addEventListener("click", function (ev) {
+      const btn = ev.target.closest("button[data-tab]");
+      if (!btn) return;
+      collect();
+      state.tab = btn.getAttribute("data-tab");
+      render();
+    });
+    document.getElementById("reload").addEventListener("click", function () {
+      loadData().catch(function (err) { setStatus(String(err.message || err), true); });
+    });
+    document.getElementById("save").addEventListener("click", function () {
+      saveData().catch(function (err) { setStatus(String(err.message || err), true); });
+    });
+    loadData().catch(function (err) { setStatus(String(err.message || err), true); });
+  </script>
+</body>
+</html>

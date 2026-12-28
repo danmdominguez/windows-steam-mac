@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Multiplayer</title>
+  <style>
+    html, body { margin: 0; height: 100%; }
+    body { background: #d4d0c8; color: #000; font: 12px Tahoma, "MS Sans Serif", sans-serif; }
+    .win { display: flex; flex-direction: column; height: 100%; }
+    h1 { margin: 0; padding: 8px 10px 4px; font-size: 13px; font-weight: 700; }
+    .panel { flex: 1; overflow: auto; margin: 0 8px; border: 1px solid #808080; background: #fff; padding: 10px 12px; }
+    .join { display: grid; grid-template-columns: 90px 1fr 70px 80px 80px 90px 70px; gap: 6px; align-items: center; margin-bottom: 8px; }
+    input { font: inherit; border: 1px solid #808080; padding: 2px 4px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { border-bottom: 1px solid #ccc; text-align: left; padding: 4px 6px; }
+    tr { cursor: pointer; }
+    tr:hover { background: #e8e4dc; }
+    .bar { display: flex; justify-content: flex-end; gap: 8px; padding: 8px; }
+    .bar button { min-width: 78px; font: inherit; padding: 3px 12px; }
+    .status { margin-right: auto; align-self: center; }
+    .err { color: #a00; }
+  </style>
+</head>
+<body>
+  <div class="win">
+    <h1>Multiplayer</h1>
+    <div class="panel">
+      <div class="join">
+        <label for="ip">Server</label><input id="ip" type="text" value="127.0.0.1">
+        <label for="port">Port</label><input id="port" type="text" value="23040">
+        <label for="pass">Password</label><input id="pass" type="text" value="">
+        <button type="button" id="join">Join</button>
+      </div>
+      <table>
+        <thead><tr><th>Name</th><th>Mode</th><th>Players</th><th>Map</th><th>Country</th></tr></thead>
+        <tbody id="servers"></tbody>
+      </table>
+    </div>
+    <div class="bar">
+      <div class="status" id="status"></div>
+      <button type="button" id="refresh">Refresh</button>
+    </div>
+  </div>
+  <script>
+    var clientChild = null;
+    var MODES = { 0: "Deathmatch", 1: "Pointmatch", 2: "Teammatch", 3: "Capture the Flag", 4: "Rambomatch", 5: "Infiltration", 6: "Hold the Flag" };
+
+    function setStatus(text, isErr) {
+      var el = document.getElementById("status");
+      el.textContent = text;
+      el.className = "status" + (isErr ? " err" : "");
+    }
+
+    function join(ip, port, pass) {
+      document.getElementById("ip").value = ip;
+      document.getElementById("port").value = port;
+      document.getElementById("pass").value = pass || "";
+      if (typeof require !== "function" || typeof process === "undefined" || !process.resourcesPath) {
+        setStatus("Join " + ip + ":" + port);
+        return;
+      }
+      var path = require("path");
+      var execFile = require("child_process").execFile;
+      var bin = path.join(process.resourcesPath, "Soldat Client.app", "Contents", "MacOS", "soldat");
+      if (clientChild) clientChild.kill(9);
+      clientChild = execFile(bin, ["-join " + ip + " " + port + " " + (pass || "")], function () {});
+      setStatus("Joining " + ip + ":" + port);
+    }
+
+    function render(payload) {
+      var list = Array.isArray(payload) ? payload : (payload && payload.Servers) || [];
+      var body = document.getElementById("servers");
+      body.innerHTML = "";
+      list.forEach(function (server) {
+        var tr = document.createElement("tr");
+        var mode = MODES[server.GameStyle] || server.GameStyle || "";
+        tr.innerHTML = "<td></td><td></td><td></td><td></td><td></td>";
+        tr.children[0].textContent = server.Name || "";
+        tr.children[1].textContent = mode;
+        tr.children[2].textContent = (server.NumPlayers || 0) + "/" + (server.MaxPlayers || 0);
+        tr.children[3].textContent = server.CurrentMap || "";
+        tr.children[4].textContent = server.Country || "";
+        tr.addEventListener("click", function () {
+          join(server.IP, server.Port, "");
+        });
+        body.appendChild(tr);
+      });
+      setStatus(list.length + " servers");
+    }
+
+    function refresh() {
+      setStatus("Loading servers");
+      var url = (typeof process !== "undefined" && process.resourcesPath)
+        ? "http://api.soldat.pl/v0/servers?version=1.7.1"
+        : "/api/servers";
+      fetch(url).then(function (res) {
+        if (!res.ok) throw new Error("server list failed");
+        return res.json();
+      }).then(render).catch(function (err) {
+        setStatus(String(err.message || err), true);
+      });
+    }
+
+    document.getElementById("refresh").addEventListener("click", refresh);
+    document.getElementById("join").addEventListener("click", function () {
+      join(document.getElementById("ip").value, document.getElementById("port").value, document.getElementById("pass").value);
+    });
+    refresh();
+  </script>
+</body>
+</html>
