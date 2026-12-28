@@ -2,8 +2,10 @@
 
 Run Windows Steam games on Apple Silicon Macs with SteamCMD, Wine Stable, and Goldberg. This repo has the exact install and launch steps for:
 
-- [Intravenous](games/intravenous.md) (Love2D, OpenGL)
-- [Forestrike](games/forestrike.md) (Unity, Direct3D 11, SteamStub)
+- [Intravenous](games/intravenous/) (Love2D, OpenGL)
+- [Forestrike](games/forestrike/) (Unity, Direct3D 11, SteamStub)
+
+Formerly `play-windows-steam-games-on-mac`.
 
 The scripts download the Windows files you already own, install Goldberg, apply the game-specific Mac fixes, and launch the game. You do not need an extra troubleshooting pass after the install script finishes.
 
@@ -20,8 +22,8 @@ Tested on Apple Silicon with Wine Stable 11.0.
 ## One-time setup
 
 ```bash
-git clone https://github.com/danmdominguez/play-windows-steam-games-on-mac.git
-cd play-windows-steam-games-on-mac
+git clone https://github.com/danmdominguez/windows-steam-mac.git
+cd windows-steam-mac
 ./scripts/setup-mac.sh
 export STEAM_USER=your_steam_account
 ```
@@ -39,7 +41,7 @@ The first SteamCMD login has to happen in Terminal.app so you can type the passw
 
 That downloads app `1486630` if needed, installs Goldberg, patches `love.dll` for macOS OpenGL, and syncs subscribed Workshop mods.
 
-Details: [games/intravenous.md](games/intravenous.md)
+Details: [games/intravenous/](games/intravenous/)
 
 ## Forestrike
 
@@ -50,7 +52,7 @@ Details: [games/intravenous.md](games/intravenous.md)
 
 That downloads app `2325920` if needed, keeps the original Steam DLL, installs Goldberg's steamclient loader for SteamStub, installs MetalVulkan, and launches with MoltenVK 1.4.3.
 
-Details: [games/forestrike.md](games/forestrike.md)
+Details: [games/forestrike/](games/forestrike/)
 
 ## Other Windows Steam games
 
@@ -65,7 +67,7 @@ Start with [docs/other-games.md](docs/other-games.md). The Intravenous and Fores
 | `scripts/install-goldberg.sh` | Goldberg `steam_api` replace |
 | `scripts/workshop-sync.sh` | Workshop download and install |
 | `scripts/install-metalvulkan.sh` | Direct3D on Metal |
-| `games/intravenous/` | Intravenous install and launch |
-| `games/forestrike/` | Forestrike install and launch |
+| `games/intravenous/` | Intravenous notes, install, and launch |
+| `games/forestrike/` | Forestrike notes, install, and launch |
 
 Game files stay in `~/Games/<GameName>` by default. Override with `GAME_ROOT` or `INSTALL_DIR`.

@@ -39,7 +39,7 @@ Type the password in Terminal.app and approve Steam Guard immediately. Later run
 ./scripts/fetch-goldberg.sh
 ```
 
-This downloads gbe_fork `release-2026_09_27` (`emu-win-release-vs22.7z`) into `~/.cache/play-windows-steam-games-on-mac/`.
+This downloads gbe_fork `release-2026_09_27` (`emu-win-release-vs22.7z`) into `~/.cache/windows-steam-mac/`.
 
 ## MetalVulkan
 

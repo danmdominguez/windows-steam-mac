@@ -4,7 +4,11 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-CACHE_DIR="${CACHE_DIR:-$HOME/.cache/play-windows-steam-games-on-mac}"
+CACHE_DIR="${CACHE_DIR:-$HOME/.cache/windows-steam-mac}"
+OLD_CACHE_DIR="$HOME/.cache/play-windows-steam-games-on-mac"
+if [ ! -d "$CACHE_DIR" ] && [ -d "$OLD_CACHE_DIR" ]; then
+  CACHE_DIR="$OLD_CACHE_DIR"
+fi
 GAME_ROOT="${GAME_ROOT:-$HOME/Games}"
 STEAMCMD="${STEAMCMD:-}"
 STEAM_USER="${STEAM_USER:-}"
