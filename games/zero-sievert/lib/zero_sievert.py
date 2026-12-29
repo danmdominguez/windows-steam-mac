@@ -109,6 +109,77 @@ def patch_quest(path):
         path.write_text(patched, encoding="utf-8")
 
 
+# Questline Enabler 0.1.0 after the context fix, with normalized newlines.
+QUEST_SCRIPT = "e333171268a2b8eddf6fe2592578c74dd0b5424c05b24f115049cca408fb705c"
+QUEST_SIDEBAR = "03e03795d83c93d270527fa3f7dc28e521dcee0c1d451fb5dc1b23e95fb419c8"
+QUEST_ACTIONS = {
+    "mm_saves.ui": ["GameLoad(slot)", "GameLoad(warnSlot)"],
+    "mm_sidebar_saveslots.ui": ["GameLoad(data.saveslot)"],
+    "mm_sidebar_main.ui": ["GameResume()"],
+    "modal_mods_off.ui": ["if (!ModsFailedToCompile()) { GameResume() }",
+                          "if (go && !ModsFailedToCompile()) { GameResume() }"],
+    "mm_prepare_kit.ui": ["GameNew()"] * 3,
+    "mm_new_game_items.ui": ["GameNew()"] * 2,
+}
+
+
+def quest_screen(name, source):
+    lines = source.decode("utf-8").splitlines(keepends=True)
+    actions = []
+    for index, line in enumerate(lines):
+        code = line.partition("//")[0]
+        if "UiModRefresh" in code:
+            raise ValueError(f"Game already refreshes mods in {name}. Review Questline Enabler.")
+        match = re.search(r"\bGame(?:Load|Resume|New)\s*\([^()]*\)", code)
+        if match:
+            actions.append(code.strip())
+            indent = line[:len(line) - len(line.lstrip())]
+            newline = "\r\n" if line.endswith("\r\n") else "\n"
+            hook = ("UiModRefresh()" + newline + indent +
+                    "if (!ModsFailedToCompile()) { " + match[0] + " }")
+            lines[index] = line[:match.start()] + hook + line[match.end():]
+    if actions != QUEST_ACTIONS[name]:
+        raise ValueError(f"Unexpected game actions in {name}. Review Questline Enabler.")
+    return "".join(lines).encode("utf-8")
+
+
+def adapt_quest_menus(folder, game):
+    script = folder / "init.script"
+    text = script.read_text(encoding="utf-8")
+    old = folder / "mm_sidebar_saveslots.ui"
+    if not old.exists() and old.name not in text:
+        return
+    if (hashlib.sha256(text.encode()).hexdigest() != QUEST_SCRIPT or
+            not old.is_file() or
+            hashlib.sha256(old.read_text(encoding="utf-8").encode()).hexdigest() != QUEST_SIDEBAR):
+        raise ValueError("Unrecognized Questline Enabler sidebar or script. Review Workshop item 3494318014.")
+
+    roots = [root / "ZS_vanilla/ui" for root in (game, game / "VM")
+             if (root / "ZS_vanilla/ui").is_dir()]
+    if not roots:
+        raise ValueError("Questline Enabler requires the installed game's ZS_vanilla/ui folder.")
+    # Keep the mod's path resolution and UI cache invalidation, replacing its legacy entry point.
+    prefix = text.split("QLE_FindSidebarUiPath = func(){", 1)[0]
+    calls = []
+    for name in QUEST_ACTIONS:
+        source = (roots[0] / name).read_bytes()
+        if any((root / name).read_bytes() != source for root in roots[1:]):
+            raise ValueError(f"Game and VM copies of {name} differ. Update both before installing.")
+        with (folder / ("qle_" + name)).open("xb") as output:
+            output.write(quest_screen(name, source))
+        calls.append(f'QLE_ApplyMenu("{name}")')
+    script.write_text(prefix + '''
+QLE_ApplyMenu = func(_name){
+    let root = QLE_FindModRoot()
+    let success = QLE_SetUIOverride("ZS_vanilla/ui/" + _name, root + "/qle_" + _name)
+    if (success == false) {
+        ShowMessage("Questline Enabler could not load " + _name)
+    }
+}
+''' + "\n".join(calls) + "\n", encoding="utf-8")
+    old.unlink()
+
+
 def plan_mods(mods, sources, previous, sync, stage):
     existing = {}
     for path in mods.iterdir():
@@ -128,7 +199,6 @@ def plan_mods(mods, sources, previous, sync, stage):
     records = {} if sync else previous.copy()
     moves = []
     installs = []
-    renames = {}
     claimed = {key(r["folder"]) for i, r in records.items() if i not in sources}
     legacy = {}
     if sources.keys() - previous.keys():
@@ -137,43 +207,45 @@ def plan_mods(mods, sources, previous, sync, stage):
                 legacy.setdefault(tree(path), []).append(path)
     for item, src in sorted(sources.items()):
         folder = mod_name(src)
-        if item in previous and previous[item]["folder"] != folder:
-            renames[previous[item]["folder"]] = folder
-        name = key(folder)
-        if name in claimed or owned.get(name, item) != item:
-            raise ValueError(f"Workshop folder collision: {folder}")
-        claimed.add(name)
         original = tree(src)
         staged = stage / item
         shutil.copytree(src, staged, symlinks=True)
         if tree(staged) != original:
             raise ValueError(f"Workshop source changed while copying: {item}")
+        fingerprints = {original}
         if item == QUEST:
             patch_quest(staged / "init.script")
+            fingerprints.add(tree(staged))
+            adapt_quest_menus(staged, mods.parent)
         fingerprint = tree(staged)
+        # Saves store folder names in both the enabled list and per-mod data.
+        if item in previous:
+            folder = previous[item]["folder"]
+        else:
+            matches = {p for h in fingerprints | {fingerprint} for p in legacy.get(h, [])}
+            if len(matches) > 1:
+                raise ValueError(f"Ambiguous local copies of Workshop item {item}")
+            if matches:
+                folder = next(iter(matches)).name
+        name = key(folder)
+        if name in claimed or owned.get(name, item) != item:
+            raise ValueError(f"Workshop folder collision: {folder}")
+        claimed.add(name)
         records[item] = {"folder": folder, "hash": fingerprint}
         target = existing.get(name)
-        if target and name not in owned:
-            if target not in legacy.get(fingerprint, []) + legacy.get(original, []):
-                raise ValueError(f"Preserving unmanaged folder: {target}")
-            owned[name] = item
-        if target and tree(target) == fingerprint and target.name == folder:
+        if target and item not in previous and target not in matches:
+            raise ValueError(f"Preserving unmanaged folder: {target}")
+        if target and tree(target) == fingerprint:
             continue
         if target:
             moves.append(target)
-        elif item not in previous:
-            matches = set(legacy.get(original, []) + legacy.get(fingerprint, []))
-            if len(matches) == 1:
-                old, = matches
-                renames[old.name] = folder
-                moves.append(old)
         installs.append((staged, mods / folder))
     for name, item in owned.items():
         if name in existing and (item not in records or key(records[item]["folder"]) != name):
             moves.append(existing[name])
     if len(set(moves)) != len(moves):
         raise ValueError("Ambiguous legacy mod migration")
-    return records, moves, installs, renames
+    return records, moves, installs
 
 
 def check_layout(game):
@@ -308,29 +380,6 @@ def profile_dir():
     return save / "AppData/Local/ZERO_Sievert"
 
 
-def stage_preferences(renames, stage, moves, installs):
-    if not renames:
-        return
-    for filename in ("mods_enabled.json", "mods_order.json"):
-        path = plain(profile_dir() / filename)
-        if not path.exists():
-            continue
-        value = json.loads(path.read_text(encoding="utf-8-sig"))
-        expected = dict if filename == "mods_enabled.json" else list
-        if not isinstance(value, expected) or not all(isinstance(k, str) for k in value):
-            raise ValueError(f"Unexpected mod preferences in {path}")
-        names = [renames.get(k, k) for k in value]
-        if names == list(value):
-            continue
-        if len(set(names)) != len(names):
-            raise ValueError(f"Conflicting mod preferences in {path}")
-        updated = dict(zip(names, value.values())) if expected is dict else names
-        pending = stage / filename
-        pending.write_text(json.dumps(updated, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-        moves.append(path)
-        installs.append((pending, path))
-
-
 def save_files(source):
     save = profile_dir()
     save.mkdir(parents=True, exist_ok=True)
@@ -383,8 +432,7 @@ def synchronize(game, state_file, state, ids, *, sync=False, folder=None):
     mods.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=state_file.parent) as tmp:
         stage = Path(tmp)
-        records, moves, installs, renames = plan_mods(mods, sources, state.get("mods", {}), sync, stage)
-        stage_preferences(renames, stage, moves, installs)
+        records, moves, installs = plan_mods(mods, sources, state.get("mods", {}), sync, stage)
         if plus and not (game / "VM/ZERO Sievert.exe").is_file():
             raise ValueError("Missing VM/ZERO Sievert.exe")
         active = game / "VM/data.win"
@@ -510,6 +558,8 @@ def inventory(game, state):
                         clone = Path(tmp) / item
                         shutil.copytree(src, clone, symlinks=True)
                         patch_quest(clone / "init.script")
+                        matches.setdefault(tree(clone), set()).add(item)
+                        adapt_quest_menus(clone, game)
                         matches.setdefault(tree(clone), set()).add(item)
             except (ValueError, OSError) as error:
                 print(f"Skipping cache comparison for {item}: {error}", file=sys.stderr)

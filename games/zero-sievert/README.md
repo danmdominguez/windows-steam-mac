@@ -81,7 +81,7 @@ To request missing IDs anonymously, add `--download` to an explicit selection, f
 
 ## Recovery
 
-- Managed folder names and hashes live in `.zero-sievert/state.json`. Conflicting names and local edits stop replacement. On a folder rename, the installer updates matching keys in `mods_enabled.json` and names in `mods_order.json` to preserve enabled flags and load order. Previous versions of the folders and changed preference files go under `.zero-sievert/previous-*/`. Final file moves roll back on caught errors. DLL setup and profile assets are separate steps.
+- Managed folder names and hashes live in `.zero-sievert/state.json`. Conflicting names and local edits stop replacement. The installer preserves existing folder names because saves use them to identify enabled mods and their data. Previous versions of replaced folders go under `.zero-sievert/previous-*/`. Final file moves roll back on caught errors. DLL setup and profile assets are separate steps.
 - Keep `.zero-sievert/vanilla-*.win` and the state file together. A legacy ZS+ patch with no matching state stays in place, with a warning. To reapply it, supply the matching original `VM/data.win` and select ID `3825131148`. Hashes detect changes and do not authenticate the publisher.
 - Main and VM DLL backups retain their relative paths under `_steam_api_backup/`. A previously configured matching DLL without its original stays in place when its settings are complete. Restore an original DLL from your game files before upgrading that component. Existing player settings are preserved.
 - Run `python3 -B -m unittest discover -b -s games/zero-sievert/tests` for disposable tests with stand-ins for SteamCMD, Wine and the patcher.
@@ -130,7 +130,11 @@ Init: Done!
 
 ### Workshop
 
-Ordinary mods go in `Mods/<meta.ini name>/` with `init.script` and `meta.ini` at the top of that folder. Questline Enabler looks up that `meta.ini` name, so a Workshop title such as `Questline Enabler [Automatic Installation!]` has to be installed under `Questline Enabler`. The installer also changes Questline Enabler's `init.script` so the save-slot UI override can read the mod folder. This game's Catspeak hides `let` variables from functions, and the stock script stores that folder on a `let`.
+New ordinary mods go in `Mods/<meta.ini name>/` with `init.script` and `meta.ini` at the top of that folder. Questline Enabler looks up that `meta.ini` name, so a Workshop title such as `Questline Enabler [Automatic Installation!]` has to be installed under `Questline Enabler`. The installer makes the mod folder visible to Questline Enabler's Catspeak functions.
+
+Questline Enabler 0.1.0 ships an older save sidebar. For ZERO Sievert 1.5.2 the installer builds six local menu overrides from the installed game's `ZS_vanilla/ui` files. These run the mod refresh before loading, continuing or starting a game, retaining the game's overwrite and missing-mod prompts. The Workshop cache stays unchanged.
+
+After updating the game, quit and run `./games/zero-sievert/install.sh --mods-only --mod 3494318014` to rebuild the overrides before playing. The installer checks the legacy script and sidebar, the game and VM menus, and the expected actions. If these checks fail, it leaves the installed mod in place. Other mods that override the same menus may conflict.
 
 ZS+ needs the VM patch. The installer patches `VM/data.win` and leaves the main `ZERO Sievert.exe` build untouched. After a game or ZS+ update, run `./games/zero-sievert/install.sh --mod 3825131148` with the current item files.
 
@@ -145,6 +149,6 @@ ZS+ needs the VM patch. The installer patches `VM/data.win` and leaves the main 
 | Black screen, or DXVK skips the GPU | Launch with `./games/zero-sievert/launch.sh` from a normal terminal |
 | Mods folder is empty after install | Check `--list-cached` and select IDs with `--mod` |
 | ZS+ is selected and the game still starts the vanilla exe | Select `--mod 3825131148` and inspect the patch log |
-| Questline Enabler says `mm_sidebar_saveslots.ui` was not found | Reinstall with `--mod 3494318014` |
+| Questline Enabler shows an outdated sidebar warning | Rebuild with `--mods-only --mod 3494318014` and restart the game |
 | Discover or Dev Picks says it could not reach Steam | Expected with Goldberg. Use the Installed tab for mods already copied into `Mods/` |
 | Boot or menu video fails with `C00D36BB` | Expected. Continue to the main menu |

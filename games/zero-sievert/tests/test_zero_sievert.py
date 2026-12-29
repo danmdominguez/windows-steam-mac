@@ -102,15 +102,17 @@ class Installer(unittest.TestCase):
     def test_migration_updates_and_removal(self):
         src = self.mod("New")
         shutil.copytree(src, self.mods / "Old")
-        self.sync({"1"})
-        self.assertFalse((self.mods / "Old").exists())
+        state = self.sync({"1"})
+        self.assertEqual(state["mods"]["1"]["folder"], "Old")
+        self.mod("Another Name")
         (src / "version").write_text("two")
         self.sync({"1"})
-        self.assertEqual((self.mods / "New/version").read_text(), "two")
+        self.assertEqual((self.mods / "Old/version").read_text(), "two")
+        self.assertEqual(list(self.mods.iterdir()), [self.mods / "Old"])
         self.sync(set())
         self.sync(None)
-        self.assertFalse((self.mods / "New").exists())
-        self.assertTrue(list(self.state.parent.glob("previous-*/Mods/New/version")))
+        self.assertFalse((self.mods / "Old").exists())
+        self.assertTrue(list(self.state.parent.glob("previous-*/Mods/Old/version")))
 
     def test_legacy_preferences(self):
         src = self.mod("New")
@@ -118,27 +120,20 @@ class Installer(unittest.TestCase):
         z.profile_dir().mkdir(parents=True)
         enabled = z.profile_dir() / "mods_enabled.json"
         order = z.profile_dir() / "mods_order.json"
-        enabled.write_text('{"Old":false,"Other":true}')
-        order.write_text('["Other","Old","New"]')
-        with self.assertRaisesRegex(ValueError, "Conflicting mod preferences"):
-            self.sync({"1"})
-        self.assertTrue((self.mods / "Old").is_dir())
+        enabled.write_text('{"Old":true,"Other":false}')
         order.write_text('["Other","Old"]')
-        replace = Path.replace
-        def fail_state(path, dest):
-            if dest == self.state:
-                raise OSError("full")
-            return replace(path, dest)
-        with patch.object(Path, "replace", fail_state):
-            with self.assertRaises(OSError):
-                self.sync({"1"})
-        self.assertEqual(json.loads(order.read_text()), ["Other", "Old"])
-        self.assertEqual(json.loads(enabled.read_text()), {"Old": False, "Other": True})
-        self.assertTrue((self.mods / "Old").is_dir())
+        before = z.tree(z.profile_dir())
         self.sync({"1"})
-        self.assertEqual(json.loads(order.read_text()), ["Other", "New"])
-        self.assertEqual(json.loads(enabled.read_text()), {"New": False, "Other": True})
-        self.assertTrue(list(self.state.parent.glob("previous-*/ZERO_Sievert/mods_order.json")))
+        self.assertEqual(z.tree(z.profile_dir()), before)
+        self.assertEqual([p.name for p in self.mods.iterdir()], ["Old"])
+
+    def test_ambiguous_legacy(self):
+        src = self.mod("New")
+        for name in ("A", "B"):
+            shutil.copytree(src, self.mods / name)
+        with self.assertRaisesRegex(ValueError, "Ambiguous"):
+            self.sync({"1"})
+        self.assertFalse((self.mods / "New").exists())
 
     def test_offline_local_change(self):
         src = self.mod("A")
@@ -162,6 +157,53 @@ class Installer(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.sync({z.QUEST})
         self.assertTrue(target.read_text().startswith("  qle_context"))
+
+    def test_quest_confirmation_and_comments(self):
+        name = "modal_mods_off.ui"
+        source = (b"// GameResume()\r\n"
+                  b"if (!ModsFailedToCompile()) { GameResume() }\r\n"
+                  b"if (go && !ModsFailedToCompile()) { GameResume() } // continue\r\n")
+        result = z.quest_screen(name, source)
+        self.assertEqual(result.count(b"UiModRefresh()"), 2)
+        self.assertIn(b"if (go && !ModsFailedToCompile()) { UiModRefresh()", result)
+        self.assertEqual(result.replace(b"UiModRefresh()\r\nif (!ModsFailedToCompile()) { GameResume() }",
+                                        b"GameResume()"), source)
+        for extra in (b"GameResume()", b"UiModRefresh()"):
+            with self.assertRaises(ValueError):
+                z.quest_screen(name, source + extra)
+
+    def test_quest_menu_upgrade(self):
+        src = self.mod("Questline Enabler", z.QUEST)
+        script = "qle_context = QLE_GetContext()\nQLE_FindSidebarUiPath = func(){}"
+        (src / "init.script").write_text(script)
+        old = src / "mm_sidebar_saveslots.ui"
+        old.write_text("legacy")
+        target = self.mods / "Questline Enabler"
+        shutil.copytree(src, target)
+        with self.assertRaisesRegex(ValueError, "Unrecognized"):
+            self.sync({z.QUEST})
+        with patch.object(z, "QUEST_SCRIPT", z.hashlib.sha256(script.encode()).hexdigest()), \
+             patch.object(z, "QUEST_SIDEBAR", z.hashlib.sha256(old.read_bytes()).hexdigest()):
+            with self.assertRaisesRegex(ValueError, "requires"):
+                self.sync({z.QUEST})
+            ui = self.game / "ZS_vanilla/ui"
+            ui.mkdir(parents=True)
+            for name, actions in z.QUEST_ACTIONS.items():
+                (ui / name).write_text("\n".join(actions))
+            other = self.vm / "ZS_vanilla/ui"
+            shutil.copytree(ui, other)
+            (other / "mm_saves.ui").write_text("different")
+            with self.assertRaisesRegex(ValueError, "differ"):
+                self.sync({z.QUEST})
+            self.assertEqual(z.tree(target), z.tree(src))
+            shutil.copy(ui / "mm_saves.ui", other)
+            state = self.sync({z.QUEST})
+            self.assertFalse((target / old.name).exists())
+            self.assertEqual(old.read_text(), "legacy")
+            for name in z.QUEST_ACTIONS:
+                self.assertIn(f'QLE_ApplyMenu("{name}")', (target / "init.script").read_text())
+                self.assertTrue((target / ("qle_" + name)).is_file())
+            self.assertEqual(state, self.sync({z.QUEST}))
 
     def test_rollback(self):
         self.mod("A")
