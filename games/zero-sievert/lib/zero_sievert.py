@@ -1,0 +1,609 @@
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unicodedata
+import zipfile
+
+APP = "1782120"
+PLUS = "3825131148"
+QUEST = "3494318014"
+GAME_DIR = Path(__file__).resolve().parents[1]
+SCRIPTS = GAME_DIR.parents[1] / "scripts"
+
+
+def steam(*args):
+    # Interactive Steam Guard prompts can arrive without a newline.
+    output = bytearray()
+    with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+        for block in iter(lambda: proc.stdout.read1(8192), b""):
+            output.extend(block)
+            sys.stdout.buffer.write(block)
+            sys.stdout.buffer.flush()
+        if proc.wait():
+            raise RuntimeError(f"SteamCMD exited with {proc.returncode}")
+    return output.decode("utf-8", errors="replace").replace("\r\n", "\n")
+
+
+def subscriptions(output):
+    header = f"Local workshop items for App {APP}:"
+    body = output.partition(header)[2]
+    lines = re.split(r"Unloading Steam API\.\.\.\s*OK\b", body, maxsplit=1)
+    if len(lines) != 2 or "Workshop Content folder" not in lines[0] or re.search(r"\bERROR\b", output, re.I):
+        raise ValueError("Incomplete SteamCMD Workshop status. Leaving mods alone.")
+    ids = set()
+    body = re.sub(r"(?m)^- Item ([0-9]+) :[ \t]*\n", r"- Item \1 : ", lines[0])
+    for line in body.splitlines():
+        if not line.strip() or "Workshop Content folder" in line:
+            continue
+        if ids and re.match(r"\s*installed \(", line):
+            continue
+        match = re.fullmatch(r"\s*- Item ([0-9]+) : (subscribed|not subscribed|unsubscribed)\b.*", line)
+        if not match:
+            raise ValueError(f"Unrecognized Workshop status: {line}")
+        if match[2] == "subscribed":
+            ids.add(match[1])
+    return ids
+
+
+def plain(path):
+    if path.is_symlink():
+        raise ValueError(f"Unexpected symbolic link: {path}")
+    return path
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with plain(path).open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def tree(path):
+    if not plain(path).is_dir():
+        raise ValueError(f"Expected directory: {path}")
+    h = hashlib.sha256()
+    for child in sorted(path.rglob("*")):
+        name = child.relative_to(path).as_posix()
+        if plain(child).is_dir():
+            value = "dir"
+        elif child.is_file():
+            value = digest(child)
+        else:
+            raise ValueError(f"Unexpected file type: {child}")
+        h.update(json.dumps([name, value]).encode())
+    return h.hexdigest()
+
+
+def key(name):
+    if (not name or name.endswith((".", " ")) or name != name.strip()
+            or re.search(r'[<>:"/\\|?*\x00-\x1f]', name)):
+        raise ValueError(f"Unsafe mod folder: {name!r}")
+    return unicodedata.normalize("NFD", name).casefold()
+
+
+def mod_name(src):
+    meta = plain(src / "meta.ini")
+    if not meta.is_file():
+        raise ValueError(f"Missing Workshop metadata: {meta}")
+    match = re.search(r"(?im)^[ \t]*name[ \t]*=(.*)$", meta.read_text(encoding="utf-8-sig"))
+    name = match[1].strip().strip('"') if match else src.name
+    key(name)
+    return name
+
+
+def patch_quest(path):
+    text = path.read_text(encoding="utf-8")
+    pattern = r"(?m)^([ \t]*)(let[ \t]+)?(qle_context[ \t]*=[ \t]*QLE_GetContext\([ \t]*\)[ \t]*;?[ \t]*(?:--.*)?)$"
+    patched, count = re.subn(pattern, r"\1\3", text)
+    if count != 1:
+        raise ValueError("Questline Enabler context assignment changed. Leaving installed mods intact.")
+    if patched != text:
+        path.write_text(patched, encoding="utf-8")
+
+
+def plan_mods(mods, sources, previous, sync, stage):
+    existing = {}
+    for path in mods.iterdir():
+        name = unicodedata.normalize("NFD", path.name).casefold()
+        if name in existing:
+            raise ValueError(f"Ambiguous local names: {path}")
+        existing[name] = path
+    owned = {}
+    for item, record in previous.items():
+        name = key(record["folder"])
+        if name in owned:
+            raise ValueError("Duplicate folder in installer state")
+        if name in existing and tree(existing[name]) != record["hash"]:
+            raise ValueError(f"Preserving locally modified mod: {existing[name]}")
+        owned[name] = item
+
+    records = {} if sync else previous.copy()
+    moves = []
+    installs = []
+    renames = {}
+    claimed = {key(r["folder"]) for i, r in records.items() if i not in sources}
+    legacy = {}
+    if sources.keys() - previous.keys():
+        for name, path in existing.items():
+            if name not in owned and not path.is_symlink() and path.is_dir() and (path / "meta.ini").is_file():
+                legacy.setdefault(tree(path), []).append(path)
+    for item, src in sorted(sources.items()):
+        folder = mod_name(src)
+        if item in previous and previous[item]["folder"] != folder:
+            renames[previous[item]["folder"]] = folder
+        name = key(folder)
+        if name in claimed or owned.get(name, item) != item:
+            raise ValueError(f"Workshop folder collision: {folder}")
+        claimed.add(name)
+        original = tree(src)
+        staged = stage / item
+        shutil.copytree(src, staged, symlinks=True)
+        if tree(staged) != original:
+            raise ValueError(f"Workshop source changed while copying: {item}")
+        if item == QUEST:
+            patch_quest(staged / "init.script")
+        fingerprint = tree(staged)
+        records[item] = {"folder": folder, "hash": fingerprint}
+        target = existing.get(name)
+        if target and name not in owned:
+            if target not in legacy.get(fingerprint, []) + legacy.get(original, []):
+                raise ValueError(f"Preserving unmanaged folder: {target}")
+            owned[name] = item
+        if target and tree(target) == fingerprint and target.name == folder:
+            continue
+        if target:
+            moves.append(target)
+        elif item not in previous:
+            matches = set(legacy.get(original, []) + legacy.get(fingerprint, []))
+            if len(matches) == 1:
+                old, = matches
+                renames[old.name] = folder
+                moves.append(old)
+        installs.append((staged, mods / folder))
+    for name, item in owned.items():
+        if name in existing and (item not in records or key(records[item]["folder"]) != name):
+            moves.append(existing[name])
+    if len(set(moves)) != len(moves):
+        raise ValueError("Ambiguous legacy mod migration")
+    return records, moves, installs, renames
+
+
+def check_layout(game):
+    for relative in ("VM", "Mods", ".zero-sievert", "steamapps", "steamapps/workshop",
+                     "steamapps/workshop/content", f"steamapps/workshop/content/{APP}",
+                     "_steam_api_backup", "_steam_api_backup/VM"):
+        plain(game / relative)
+    link = game / "VM/Mods"
+    if link.is_symlink():
+        if os.readlink(link) != "../Mods":
+            raise ValueError(f"Unexpected VM mod link: {link}")
+    elif link.exists() and (not link.is_dir() or any(link.iterdir())):
+        raise ValueError(f"Move conflicting VM mods aside first: {link}")
+
+
+def patched(path):
+    marker = b"zsmp_game_signature"
+    with plain(path).open("rb") as stream:
+        header = stream.read(12)
+        size = path.stat().st_size
+        if (size < 1024 * 1024 or header[:4] != b"FORM" or header[8:] != b"GEN8"
+                or int.from_bytes(header[4:8], "little") + 8 != size):
+            raise ValueError(f"Invalid GameMaker file: {path}")
+        tail = b""
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            if marker in tail + block:
+                return True
+            tail = block[-len(marker):]
+    return False
+
+
+def patch_vm(game, source, prior, stage, sync):
+    if not source and (not sync or not prior):
+        return prior, None
+    active = plain(game / "VM/data.win")
+    is_patched = patched(active)
+    if not source and not is_patched:
+        return None, None
+    current = digest(active)
+    if is_patched and (not prior or prior["output"] != current):
+        raise ValueError("Untracked VM patch. Restore matching original VM/data.win before repatching.")
+    manifest = game / f"steamapps/appmanifest_{APP}.acf"
+    match = re.search(r'"buildid"\s+"(\d+)"', manifest.read_text(), re.I) if manifest.exists() else None
+    build = match[1] if match else None
+    if is_patched and build and prior.get("build") and prior["build"] != build:
+        raise ValueError("VM build changed. Restore matching original VM/data.win before repatching.")
+    if is_patched and not build:
+        build = prior.get("build")
+    base = prior["base"] if is_patched else current
+    if not re.fullmatch("[0-9a-f]{64}", base):
+        raise ValueError("Invalid VM backup identifier")
+    backup = plain(stage.parent / f"vanilla-{base}.win")
+    if not is_patched and (not backup.exists() or digest(backup) != base):
+        shutil.copy2(active, stage / "base.win")
+        if backup.exists():
+            quarantine = Path(tempfile.mkdtemp(prefix="damaged-", dir=stage.parent))
+            backup.rename(quarantine / backup.name)
+        (stage / "base.win").replace(backup)
+    if not backup.is_file() or digest(backup) != base or patched(backup):
+        raise ValueError("VM backup missing or changed. Restore original VM/data.win before patching.")
+    output = stage / "data.win"
+    if not source:
+        shutil.copy2(backup, output)
+        print("Restoring vanilla VM data after explicit ZS+ removal.")
+        return None, output
+
+    script = source / "patch/zsmp_patch_vm.csx"
+    archive = source / "Windows/UTMT_CLI_v0.9.2.0-Windows.zip"
+    inputs = {"build": build, "base": base, "patch": tree(source / "patch"),
+              "tool": digest(archive)}
+    if is_patched and prior == dict(inputs, output=current):
+        print("ZS+ inputs and installed data unchanged.")
+        return prior, None
+
+    if not os.environ.get("WINE"):
+        raise ValueError("Wine is required to apply ZS+.")
+    tool = stage / "tool"
+    with zipfile.ZipFile(archive) as zf:
+        zf.extractall(tool)
+    cli, = tool.rglob("UndertaleModCli.exe")
+    if not script.is_file():
+        raise ValueError(f"Missing patch script: {script}")
+    with tempfile.NamedTemporaryFile(dir=stage.parent, prefix="zsplus-", suffix=".log",
+                                     delete=False) as log:
+        print(f"Patching build {build or base[:12]}. Log: {log.name}", flush=True)
+        result = subprocess.run([os.environ["WINE"], str(cli), "load", str(backup),
+                                 "-s", str(script), "-o", str(output), "-f"],
+                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+    if result.returncode or not output.is_file() or not patched(output):
+        raise ValueError(f"ZS+ patch rejected (exit {result.returncode}). See {log.name}")
+    if digest(active) != current or digest(backup) != base:
+        raise ValueError("VM data changed while patching")
+    return dict(inputs, output=digest(output)), output
+
+
+def commit(state_file, state, moves, installs, stage):
+    pending = stage / "state.json"
+    pending.write_text(json.dumps(state, indent=2, ensure_ascii=False) + "\n")
+    archive = Path(tempfile.mkdtemp(prefix="previous-", dir=state_file.parent)) if moves else None
+    undo = []
+    try:
+        for path in moves:
+            saved = archive / path.parent.name / path.name
+            saved.parent.mkdir(exist_ok=True)
+            if path.is_file():
+                os.link(path, saved)
+            else:
+                path.rename(saved)
+            undo.append((saved, path))
+        for src, dest in installs:
+            if dest in moves and dest.is_file() and not dest.is_symlink():
+                src.replace(dest)
+                continue
+            if dest.exists() or dest.is_symlink():
+                raise ValueError(f"Unexpected destination: {dest}")
+            src.rename(dest)
+            undo.append((dest, src))
+        pending.replace(state_file)
+    except BaseException:
+        for src, dest in reversed(undo):
+            if src.is_file():
+                src.replace(dest)
+            else:
+                src.rename(dest)
+        raise
+    if archive:
+        print(f"Previous files retained in {archive}")
+
+
+def profile_dir():
+    save = Path(os.environ["WINEPREFIX"]) / "drive_c/users" / (os.environ.get("USER") or Path.home().name)
+    return save / "AppData/Local/ZERO_Sievert"
+
+
+def stage_preferences(renames, stage, moves, installs):
+    if not renames:
+        return
+    for filename in ("mods_enabled.json", "mods_order.json"):
+        path = plain(profile_dir() / filename)
+        if not path.exists():
+            continue
+        value = json.loads(path.read_text(encoding="utf-8-sig"))
+        expected = dict if filename == "mods_enabled.json" else list
+        if not isinstance(value, expected) or not all(isinstance(k, str) for k in value):
+            raise ValueError(f"Unexpected mod preferences in {path}")
+        names = [renames.get(k, k) for k in value]
+        if names == list(value):
+            continue
+        if len(set(names)) != len(names):
+            raise ValueError(f"Conflicting mod preferences in {path}")
+        updated = dict(zip(names, value.values())) if expected is dict else names
+        pending = stage / filename
+        pending.write_text(json.dumps(updated, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        moves.append(path)
+        installs.append((pending, path))
+
+
+def save_files(source):
+    save = profile_dir()
+    save.mkdir(parents=True, exist_ok=True)
+    installed = plain(save / "installed_mods.json")
+    if not installed.exists():
+        with installed.open("x") as out:
+            out.write("[]\n")
+    if not source:
+        return
+    patch = source / "patch"
+    files = [patch / "fonts" / f"zscoop_{lang}.ttf" for lang in ("clean", "cjk", "ja", "ko")]
+    files.extend(patch / "sounds" / f"zscoop_{sound}.ogg" for sound in ("horn", "scream"))
+    files.extend((patch / "sounds").glob("zsjb_*.ogg"))
+    copied = 0
+    for src in files:
+        if src.is_file():
+            folder = plain(save / "zsjb") if src.name.startswith("zsjb_") else save
+            folder.mkdir(exist_ok=True)
+            shutil.copy2(plain(src), plain(folder / src.name))
+            copied += 1
+    print(f"Copied {copied} ZS+ assets into {save}")
+
+
+def content_dir(game):
+    return game / "steamapps/workshop/content" / APP
+
+
+def cached_items(folder):
+    if not plain(folder).is_dir():
+        return {}
+    return {p.name: p for p in folder.iterdir()
+            if re.fullmatch("[1-9][0-9]{0,19}", p.name) and p.is_dir() and not p.is_symlink()}
+
+
+def managed(state):
+    return set(state.get("mods", {})) | ({PLUS} if state.get("patch") else set())
+
+
+def synchronize(game, state_file, state, ids, *, sync=False, folder=None):
+    check_layout(game)
+    cache = cached_items(folder or content_dir(game))
+    if ids is None:
+        ids = managed(state).intersection(cache)
+    missing = ids - cache.keys()
+    if missing:
+        raise ValueError(f"Missing local Workshop IDs {sorted(missing)}. Supply --source DIR containing ID folders.")
+    sources = {item: cache[item] for item in ids}
+    plus = sources.pop(PLUS, None)
+    mods = game / "Mods"
+    mods.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=state_file.parent) as tmp:
+        stage = Path(tmp)
+        records, moves, installs, renames = plan_mods(mods, sources, state.get("mods", {}), sync, stage)
+        stage_preferences(renames, stage, moves, installs)
+        if plus and not (game / "VM/ZERO Sievert.exe").is_file():
+            raise ValueError("Missing VM/ZERO Sievert.exe")
+        active = game / "VM/data.win"
+        if plus and not state.get("patch") and active.exists() and patched(active):
+            print("Keeping existing untracked ZS+ patch. Version unknown. "
+                  "Restore matching original VM/data.win to apply a new patch.", file=sys.stderr)
+            plus = None
+        patch, output = patch_vm(game, plus, state.get("patch"), stage, sync)
+        if output:
+            active = game / "VM/data.win"
+            moves.append(active)
+            installs.append((output, active))
+        link = game / "VM/Mods"
+        if not link.is_symlink():
+            if link.exists():
+                link.rmdir()
+            link.symlink_to("../Mods")
+        if plus or QUEST in sources:
+            save_files(plus)
+        updated = dict(mods=records, patch=patch)
+        commit(state_file, updated, moves, installs, stage)
+        print(f"Managed mods: {len(records)}. Workshop folders processed: {len(sources)}.")
+
+
+def item_id(value):
+    if isinstance(value, (str, int)) and re.fullmatch(r"[1-9][0-9]{0,19}", str(value)):
+        if int(value) < 2 ** 64:
+            return str(value)
+    raise ValueError(f"Invalid Workshop ID: {value!r}")
+
+
+def read_selection(path):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(data, dict) and str(data.get("app_id", APP)) == APP:
+        data = data.get("mods")
+    if not isinstance(data, list):
+        raise ValueError(f"Expected a list of Workshop IDs for app {APP} in {path}")
+    return {item_id(entry.get("id") if isinstance(entry, dict) else entry) for entry in data}
+
+
+def export_selection(path, ids):
+    data = {"app_id": APP, "mods": [{"id": item} for item in sorted(ids)]}
+    with path.open("x", encoding="utf-8") as stream:
+        json.dump(data, stream, indent=2)
+        stream.write("\n")
+    print(f"Wrote {len(ids)} Workshop IDs to {path}")
+
+
+def workshop(game, user, *commands):
+    binary = subprocess.check_output(
+        ["/bin/bash", "-c", 'source "$1"; find_steamcmd', "workshop", SCRIPTS / "lib.sh"],
+        text=True).strip()
+    return steam(binary, "+@sSteamCmdForcePlatformType", "windows",
+                 "+force_install_dir", str(game), "+login", user, *commands, "+quit")
+
+
+def download_items(game, ids, *, account=None):
+    if account is not None and (not re.fullmatch(r"[a-zA-Z0-9_-]+", account)
+                                or account.startswith("-") or account.lower() == "anonymous"):
+        raise ValueError("--download --auth requires a Steam account name in STEAM_USER.")
+
+    commands = []
+    for item in sorted(ids):
+        commands.extend(["+workshop_download_item", APP, item, "validate"])
+    result = workshop(game, account or "anonymous", *commands)
+    done = set(re.findall(r"Success\. Downloaded item ([0-9]+)\b", result))
+    missing = ids - (done & cached_items(content_dir(game)).keys())
+    if missing or "ERROR!" in result:
+        mode = "Authenticated" if account else "Anonymous"
+        hint = "Check Steam access or use --source DIR." if account else (
+            "Use --source DIR or opt into --download --auth. No personal login attempted.")
+        raise ValueError(f"{mode} download incomplete for {sorted(missing or ids)}. {hint}")
+
+
+def options():
+    parser = argparse.ArgumentParser(prog="install.sh", description="Configure local ZERO Sievert files.")
+    parser.add_argument("game", type=Path, help=argparse.SUPPRESS)
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--list-mods", action="store_true", help="List installed folders and managed IDs")
+    action.add_argument("--list-cached", action="store_true", help="List available local IDs")
+    action.add_argument("--export-mods", type=Path, metavar="FILE", help="Write identified installed IDs to a new file")
+    action.add_argument("--list-subscriptions", action="store_true", help="Query SteamCMD only")
+    action.add_argument("--import-subscriptions", type=Path, metavar="FILE", help="Save SteamCMD IDs without installing")
+    action.add_argument("--download-depot", action="store_true", help="Run the separate Steam depot downloader only")
+    parser.add_argument("--mod", action="append", default=[], metavar="ID", help="Add a Workshop ID (repeatable)")
+    parser.add_argument("--mods", type=Path, metavar="FILE", help="Read a portable JSON list")
+    parser.add_argument("--source", type=Path, metavar="DIR", help="Parent directory of local ID folders")
+    parser.add_argument("--mods-only", action="store_true", help="Skip Wine setup and DLL installation")
+    parser.add_argument("--sync", action="store_true", help="Archive managed items absent from --mods FILE")
+    parser.add_argument("--download", action="store_true", help="Fetch missing IDs with SteamCMD (anonymous by default)")
+    parser.add_argument("--auth", action="store_true",
+                        help="Use STEAM_USER for --download without subscribing or querying subscriptions")
+    parser.add_argument("--vanilla", action="store_true", help="Skip mod processing and leave existing mods alone")
+    args = parser.parse_args()
+    standalone = any((args.list_mods, args.list_cached, args.export_mods, args.list_subscriptions,
+                      args.import_subscriptions, args.download_depot))
+    if (standalone or args.vanilla) and any((args.mod, args.mods, args.mods_only, args.sync, args.download)):
+        parser.error("Use a single action or supply mod installation options")
+    if standalone and (args.vanilla or (args.source and not args.list_cached)):
+        parser.error("Unexpected options for this action")
+    if args.sync and not args.mods:
+        parser.error("--sync requires --mods FILE")
+    if args.auth and not args.download:
+        parser.error("--auth requires --download")
+    if args.download and (args.source or not (args.mod or args.mods)):
+        parser.error("--download requires --mod or --mods and uses the game's Workshop cache")
+    return args
+
+
+def inventory(game, state):
+    labels = {key(r["folder"]): i for i, r in state.get("mods", {}).items()}
+    mods = plain(game / "Mods")
+    folders = sorted(p for p in mods.iterdir() if p.is_dir()) if mods.is_dir() else []
+    matches = {}
+    if any(unicodedata.normalize("NFD", p.name).casefold() not in labels for p in folders):
+        for item, src in cached_items(content_dir(game)).items():
+            if item == PLUS or item in labels.values() or not (src / "meta.ini").is_file():
+                continue
+            try:
+                matches.setdefault(tree(src), set()).add(item)
+                if item == QUEST:
+                    with tempfile.TemporaryDirectory() as tmp:
+                        clone = Path(tmp) / item
+                        shutil.copytree(src, clone, symlinks=True)
+                        patch_quest(clone / "init.script")
+                        matches.setdefault(tree(clone), set()).add(item)
+            except (ValueError, OSError) as error:
+                print(f"Skipping cache comparison for {item}: {error}", file=sys.stderr)
+    for path in folders:
+        item = labels.get(unicodedata.normalize("NFD", path.name).casefold())
+        if not item and matches and not path.is_symlink():
+            try:
+                candidates = matches.get(tree(path), set())
+                if len(candidates) == 1:
+                    item, = candidates
+            except (ValueError, OSError) as error:
+                print(error, file=sys.stderr)
+        yield item, path.name
+    active = game / "VM/data.win"
+    if active.is_file() and patched(active):
+        yield PLUS, "ZS+ (VM patch detected)"
+
+
+def run(args):
+    game = args.game.resolve()
+    if args.download_depot:
+        subprocess.run([SCRIPTS / "download-game.sh", APP, game], check=True)
+        return
+    if args.list_subscriptions or args.import_subscriptions:
+        user = os.environ.get("STEAM_USER")
+        if not user:
+            raise ValueError("Subscription lookup requires STEAM_USER. Use --list-cached for local items.")
+        ids = subscriptions(workshop(game, user, "+workshop_status", APP))
+        if args.import_subscriptions:
+            export_selection(args.import_subscriptions, ids)
+        else:
+            print(f"Subscriptions ({len(ids)}):", *sorted(ids))
+        return
+
+    steam_user = os.environ.pop("STEAM_USER", "")
+    folder = args.source or content_dir(game)
+    if args.list_cached:
+        for item, src in sorted(cached_items(folder).items()):
+            try:
+                title = mod_name(src)
+            except (OSError, ValueError) as error:
+                title = f"[{error}]"
+            print(f"{item}\t{title}")
+        return
+
+    state_file = plain(plain(game / ".zero-sievert") / "state.json")
+    state = json.loads(state_file.read_text()) if state_file.exists() else {}
+    if args.export_mods or args.list_mods:
+        rows = list(inventory(game, state))
+        if args.export_mods:
+            for item, title in rows:
+                if not item:
+                    print(f"Omitting local mod without an ID: {title}", file=sys.stderr)
+            export_selection(args.export_mods, {item for item, _ in rows if item})
+        else:
+            for item, title in rows:
+                print(f"{item or 'local'}\t{title}")
+        return
+
+    check_layout(game)
+    for file in ("ZERO Sievert.exe",) if args.mods_only else ("ZERO Sievert.exe", "steam_api64.dll", "VM/steam_api64.dll"):
+        if not plain(game / file).is_file():
+            raise ValueError(f"Missing {game / file}. Supply Windows files via INSTALL_DIR or use --download-depot separately.")
+    if not (game / "VM").is_dir():
+        raise ValueError(f"Missing VM directory in {game}")
+    ids = {item_id(value) for value in args.mod}
+    if args.mods:
+        ids.update(read_selection(args.mods))
+    elif not ids and not args.vanilla and (game / "mods.json").is_file():
+        ids = read_selection(game / "mods.json")
+    missing = ids - cached_items(folder).keys()
+    if missing:
+        if not args.download:
+            raise ValueError(f"Missing local IDs {sorted(missing)} in {folder}. Use --source DIR or try --download.")
+        download_items(game, missing, account=steam_user if args.auth else None)
+    if not args.mods_only:
+        if not os.environ.get("WINE"):
+            raise ValueError("Wine is required for game setup.")
+        if os.environ.get("INSTALL_METALVULKAN") == "1":
+            subprocess.run([SCRIPTS / "install-metalvulkan.sh"], check=True)
+        elif not (Path(os.environ["MVK"]).is_file() and
+                  (Path(os.environ["WINEPREFIX"]) / "drive_c/windows/system32/d3d11.dll").is_file()):
+            raise ValueError("Missing MoltenVK or D3D11. INSTALL_METALVULKAN=1 enables shared Wine changes.")
+        for dll in ("steam_api64.dll", "VM/steam_api64.dll"):
+            subprocess.run([SCRIPTS / "install-goldberg.sh", game, APP, dll], check=True)
+    if not args.vanilla:
+        state_file.parent.mkdir(exist_ok=True)
+        synchronize(game, state_file, state, ids, sync=args.sync, folder=folder)
+    print("Installation finished. Launch and mod loading were not tested.")
+    print(GAME_DIR / "launch.sh")
+
+
+if __name__ == "__main__":
+    try:
+        run(options())
+    except (ValueError, RuntimeError, OSError, subprocess.CalledProcessError, zipfile.BadZipFile) as error:
+        sys.exit(f"Installation stopped: {error}")

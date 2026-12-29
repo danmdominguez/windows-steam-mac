@@ -11,6 +11,9 @@ INSTALL_DIR="$1"
 APP_ID="$2"
 DLL_REL="${3:-}"
 ACCOUNT_NAME="${STEAM_USER:-Player}"
+if [ "$APP_ID" = 1782120 ]; then
+  ACCOUNT_NAME=Player
+fi
 
 ensure_goldberg
 WINE_BIN="$(find_wine)"
@@ -37,21 +40,47 @@ case "$DLL_NAME" in
   *) die "expected steam_api64.dll or steam_api.dll, got $DLL_NAME" ;;
 esac
 
-BACKUP_DIR="$INSTALL_DIR/_steam_api_backup"
-BACKUP="$BACKUP_DIR/${DLL_NAME}.original"
-mkdir -p "$BACKUP_DIR"
-if [ ! -f "$BACKUP" ]; then
-  cp "$DLL_PATH" "$BACKUP"
+case "/$DLL_REL/" in
+  *"/../"*|*"//"*|*"/./"*) die "Invalid relative DLL path: $DLL_REL" ;;
+esac
+BACKUP="$INSTALL_DIR/_steam_api_backup/$DLL_REL.original"
+mkdir -p "$(dirname "$BACKUP")"
+[ ! -L "$BACKUP" ] && [ ! -L "$DLL_PATH" ] || die "Unexpected Steam DLL symlink"
+current_hash="$(shasum -a 256 < "$DLL_PATH")"
+if cmp -s "$DLL_PATH" "$GBE/regular/$ARCH/$DLL_NAME" ||
+   { [ -f "$BACKUP.installed" ] && [ "$(cat "$BACKUP.installed")" = "$current_hash" ]; }; then
+  if [ "$APP_ID" = 1782120 ] && [ ! -e "$BACKUP" ] &&
+     cmp -s "$DLL_PATH" "$GBE/regular/$ARCH/$DLL_NAME" &&
+     [ -s "$DLL_DIR/steam_settings/steam_interfaces.txt" ] &&
+     [ -s "$DLL_DIR/steam_settings/configs.user.ini" ] &&
+     [ "$(cat "$DLL_DIR/steam_settings/steam_appid.txt" 2>/dev/null)" = "$APP_ID" ]; then
+    info "Keeping configured $DLL_REL. Original backup unavailable. Restore an original DLL before upgrading."
+    exit 0
+  fi
+  [ -s "$BACKUP" ] && ! cmp -s "$BACKUP" "$DLL_PATH" ||
+    die "Missing original for $DLL_REL. Restore the original DLL from your game files."
+elif ! cmp -s "$DLL_PATH" "$BACKUP"; then
+  if [ -f "$BACKUP" ]; then
+    previous="$(mktemp "$BACKUP.previous.XXXXXXXX")"
+    cp "$BACKUP" "$previous"
+  fi
+  pending="$(mktemp "$BACKUP.new.XXXXXXXX")"
+  cp "$DLL_PATH" "$pending"
+  mv -f "$pending" "$BACKUP"
   info "Saved original Steam DLL to $BACKUP"
 fi
 
 cp "$GBE/regular/$ARCH/$DLL_NAME" "$DLL_PATH"
+stamp="$(mktemp "$BACKUP.stamp.XXXXXXXX")"
+shasum -a 256 < "$DLL_PATH" > "$stamp"
+mv -f "$stamp" "$BACKUP.installed"
 info "Installed Goldberg $DLL_NAME"
 
 SETTINGS="$DLL_DIR/steam_settings"
 mkdir -p "$SETTINGS"
 printf '%s\n' "$APP_ID" > "$SETTINGS/steam_appid.txt"
 printf '%s\n' "$APP_ID" > "$INSTALL_DIR/steam_appid.txt"
+if [ "$APP_ID" != 1782120 ] || [ ! -e "$SETTINGS/configs.user.ini" ]; then
 cat > "$SETTINGS/configs.user.ini" <<EOF
 [user::general]
 account_name=${ACCOUNT_NAME}
@@ -60,6 +89,7 @@ language=english
 [user::saves]
 local_save_path=./gse_saves
 EOF
+fi
 
 WORKDIR="$(mktemp -d)"
 cleanup() { rm -rf "$WORKDIR"; }

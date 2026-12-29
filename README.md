@@ -18,10 +18,10 @@ Tested on Apple Silicon with Wine Stable 11.0.
 - An Apple Silicon Mac
 - [Homebrew](https://brew.sh)
 - Apple Command Line Tools (`xcode-select --install` if `python3` is missing)
-- A Steam account that owns Intravenous, Forestrike, or ZERO Sievert
+- A Steam account that owns the game for authenticated depot downloads
 - Terminal.app for the first SteamCMD login
 
-Soldat does not need Steam or Wine. Intravenous, Forestrike, and ZERO Sievert do.
+Soldat needs neither Steam nor Wine. ZERO Sievert can use existing Windows files with Wine and no SteamCMD.
 
 ## One-time setup
 
@@ -29,12 +29,11 @@ Soldat does not need Steam or Wine. Intravenous, Forestrike, and ZERO Sievert do
 git clone https://github.com/danmdominguez/windows-steam-mac.git
 cd windows-steam-mac
 ./scripts/setup-mac.sh
-export STEAM_USER=your_steam_account
 ```
 
 `setup-mac.sh` installs Rosetta if needed, installs p7zip and `innoextract`, installs Wine Stable 11.0 into `/Applications/Wine Stable.app`, and installs SteamCMD into `~/SteamCMD`. Setup details: [docs/setup.md](docs/setup.md).
 
-The first SteamCMD login has to happen in Terminal.app so you can type the password and approve Steam Guard.
+For authenticated downloads, set `export STEAM_USER=your_steam_account` in Terminal.app. For a local ZERO Sievert setup, use `SKIP_STEAMCMD=1 ./scripts/setup-mac.sh`.
 
 If macOS blocks Wine the first time it starts, open System Settings > Privacy & Security and click Open Anyway for Wine Stable, then run `./scripts/setup-mac.sh` again.
 
@@ -64,17 +63,16 @@ Details: [games/forestrike/](games/forestrike/)
 
 ## ZERO Sievert
 
-Subscribe to Workshop mods first, including ZS+ if you want that patch. Then:
+Put the Windows files in `~/Games/ZERO Sievert` or export `INSTALL_DIR`. Run these from the repository root with Wine and MetalVulkan installed.
 
 ```bash
-export STEAM_USER=your_steam_account
 ./games/zero-sievert/install.sh
+./games/zero-sievert/install.sh --list-cached
+./games/zero-sievert/install.sh --mods-only --mod 3494318014
 ./games/zero-sievert/launch.sh
 ```
 
-That downloads app `1782120` if needed, installs Goldberg, installs MetalVulkan, copies Workshop mods into `Mods/` under each mod's `meta.ini` name, patches ZS+ into the VM build when that item is subscribed, and launches with MoltenVK 1.4.3. The first SteamCMD login has to happen in Terminal.app.
-
-If macOS blocks the MetalVulkan install with "Operation not permitted", allow Terminal under System Settings > Privacy & Security > App Management, then run the install script again.
+The example adds Questline Enabler from the local Workshop cache. The installer ignores `STEAM_USER` during local setup. For missing items, add `--download --auth` and set `STEAM_USER` to download by ID without subscribing. Depot downloads and subscription lookups are separate opt-in actions. Set `INSTALL_METALVULKAN=1` on the install command if you need to install the shared graphics libraries.
 
 Details: [games/zero-sievert/](games/zero-sievert/)
 

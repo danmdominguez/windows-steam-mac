@@ -1,80 +1,90 @@
 # ZERO Sievert on Mac
 
-ZERO Sievert is a Windows GameMaker game, Steam app `1782120`. Mac Steam will not download that Windows depot. These steps put the Windows files on disk, replace the Steam API with Goldberg, give Wine a Direct3D 11 path that works on Apple Silicon, install Workshop mods, and apply ZS+ when that Workshop item is subscribed.
+Install existing Windows game files and select Workshop mods by ID. Local setup requires no Steam account, SteamCMD, subscription list or Steam app manifest. Commands below run from the repository root on an Apple Silicon Mac.
 
-The same steps work for any Apple Silicon Mac user. Game files go in `~/Games/ZERO Sievert`. Saves go in that user's Wine prefix.
+Use `install.sh` for all installation commands. It loads the shared shell helpers and runs `lib/zero_sievert.py`. Regression tests live in `tests/test_zero_sievert.py`.
 
-## What you need
+## Local setup
 
-- An Apple Silicon Mac
-- [Homebrew](https://brew.sh)
-- Apple Command Line Tools (`xcode-select --install` if `python3` is missing)
-- A Steam account that owns ZERO Sievert
-- Terminal.app for the first SteamCMD login
-
-## One-time Mac setup
+Use Homebrew and Apple Command Line Tools with Python 3. Skip the setup step if you already have the dependencies. The shared setup script installs Wine and its prerequisites. It can skip SteamCMD entirely.
 
 ```bash
-git clone https://github.com/danmdominguez/windows-steam-mac.git
-cd windows-steam-mac
-./scripts/setup-mac.sh
+SKIP_STEAMCMD=1 ./scripts/setup-mac.sh
 ```
 
-`setup-mac.sh` installs Rosetta if needed, p7zip, `innoextract`, Wine Stable 11.0, and SteamCMD. Details: [docs/setup.md](../../docs/setup.md).
-
-If macOS blocks Wine the first time it starts, open System Settings > Privacy & Security and click Open Anyway for Wine Stable, then run `./scripts/setup-mac.sh` again.
-
-## First SteamCMD login
-
-Do this once in Terminal.app so you can type the password and approve Steam Guard:
+Place the Windows game files, including the VM directory, in `~/Games/ZERO Sievert`. To change that location, export `INSTALL_DIR="/path/to/ZERO Sievert"` for both installation and launch. With MetalVulkan already installed, run the following.
 
 ```bash
-export STEAM_USER=your_steam_account
-"$HOME/SteamCMD/steamcmd.sh" +login "$STEAM_USER" +quit
-```
-
-Later installs can reuse that cached login. Keep `STEAM_USER` set in the same terminal you use for install.
-
-## Subscribe to Workshop mods
-
-Subscribe in Mac Steam or on the [ZERO Sievert Workshop](https://steamcommunity.com/app/1782120/workshop/) before install. Mac Steam usually will not download Workshop files for this Windows game, so the install script fetches them with SteamCMD.
-
-Useful items:
-
-- [ZS+](https://steamcommunity.com/sharedfiles/filedetails/?id=3825131148) (`3825131148`). Subscribing alone does nothing. The install script patches the VM build.
-- Ordinary mods, including [Questline Enabler](https://steamcommunity.com/sharedfiles/filedetails/?id=3494318014) if you want that save-slot UI change.
-
-You can install the vanilla game with no Workshop items. Re-run the install script after you subscribe to more mods.
-
-## Install
-
-From the repo root, in Terminal.app:
-
-```bash
-export STEAM_USER=your_steam_account
 ./games/zero-sievert/install.sh
+./games/zero-sievert/launch.sh
 ```
 
-The install script does all of this:
+For a first graphics setup, run `INSTALL_METALVULKAN=1 ./games/zero-sievert/install.sh`. This modifies the shared Wine app and prefix. Other games can be affected. The installer may fetch missing Goldberg or graphics dependencies. It never updates the game depot or looks up subscriptions during local installation.
 
-1. Download the Windows depot into `~/Games/ZERO Sievert` if `ZERO Sievert.exe` is missing.
-2. Save the original `steam_api64.dll` files and install Goldberg for both the main exe and the `VM` exe.
-3. Install MetalVulkan into Wine Stable and `~/.wine`.
-4. Download subscribed Workshop items.
-5. Copy ordinary Workshop mods into `Mods/<meta.ini name>/`. ZERO Sievert keys local mods by folder name, and some scripts look that name up from `meta.ini`.
-6. Link `VM/Mods` to `../Mods`, because the VM build looks for mods next to `VM/ZERO Sievert.exe`.
-7. If Questline Enabler is present, patch its `init.script` so the save-slot UI override can read the mod folder.
-8. If ZS+ (`3825131148`) is present, back up `VM/data.win` and patch the VM build with the Windows UndertaleModTool CLI under Wine.
+## Choose mods by Workshop ID
 
-If the Windows files are already in another folder:
+The default cache is `$INSTALL_DIR/steamapps/workshop/content/1782120/`. Each item is a folder named after its ID. For example, the Questline Enabler folder contains `3494318014/meta.ini` and `3494318014/init.script`. Use `--source` to specify another parent directory with the same layout.
 
 ```bash
-INSTALL_DIR="/path/to/ZERO Sievert" ./games/zero-sievert/install.sh
+./games/zero-sievert/install.sh --list-mods
+./games/zero-sievert/install.sh --list-cached
+./games/zero-sievert/install.sh --mods-only --mod 3494318014 --mod 3469706039
+./games/zero-sievert/install.sh --mods-only --source "/path/to/items" --mod 3472170388
 ```
 
-MetalVulkan writes into the Wine app bundle. If macOS says "Operation not permitted", allow Terminal under System Settings > Privacy & Security > App Management, then run `./games/zero-sievert/install.sh` again.
+Use `--mods-only` to skip graphics and DLL setup. Ordinary mods can be installed this way without Wine. Applying [ZS+](https://steamcommunity.com/sharedfiles/filedetails/?id=3825131148) requires Wine and executes the Workshop-supplied tool and script. The installer only touches mod support files in the Wine profile for Questline Enabler and ZS+. It does not manage save slots.
 
-The last install line should say ZERO Sievert is ready and print the launch command.
+### Portable lists
+
+```bash
+./games/zero-sievert/install.sh --export-mods my-mods.json
+./games/zero-sievert/install.sh --mods-only --mods my-mods.json
+```
+
+Export writes a new file with ID references only. It identifies legacy folders by unique content matches against cached items and recognizes the ZS+ marker. Unmatched local folders are reported and omitted. Copy the corresponding item folders separately when moving to another computer.
+
+```json
+{
+  "app_id": "1782120",
+  "mods": [{"id": "3494318014"}, {"id": "3469706039"}]
+}
+```
+
+A JSON array of IDs also works. With no explicit ID or list, the installer reads `mods.json` in the game directory if present. Otherwise it leaves mod selection unchanged. `--vanilla` skips mod processing entirely, including that file, and leaves existing mods installed.
+
+Selections are additive. To archive managed mods omitted from a list, explicitly use `--mods FILE --sync`. **An empty list with --sync removes every managed mod** and restores the matching original VM data for a managed ZS+ patch. Changes to Steam subscriptions have no effect on the installation.
+
+## Optional Steam actions
+
+### Download by ID without subscribing
+
+Use `--download --auth` with an explicit ID or list to fetch missing files using SteamCMD. Set `STEAM_USER` to your Steam login name for the command. Enter passwords and Steam Guard codes only at the SteamCMD prompt in Terminal.app.
+
+```bash
+STEAM_USER=your_account ./games/zero-sievert/install.sh --mods-only --mod 3494318014 --download --auth
+STEAM_USER=your_account ./games/zero-sievert/install.sh --mods-only --mods my-mods.json --download --auth
+```
+
+The installer sends one `workshop_download_item` command per missing ID. It skips login if all selected IDs are cached. It never subscribes, unsubscribes, requests your subscription list or updates the game depot in this mode. Access depends on Steam granting that account access to the item. A failed batch stops before mod installation. SteamCMD can retain downloads and its own login cache. The installer stores no login in either JSON file.
+
+### Other optional actions
+
+```bash
+STEAM_USER=your_account ./games/zero-sievert/install.sh --download-depot
+STEAM_USER=your_account ./games/zero-sievert/install.sh --list-subscriptions
+STEAM_USER=your_account ./games/zero-sievert/install.sh --import-subscriptions subscriptions.json
+```
+
+The depot command runs the separate download and validation helper and then exits. It can overwrite customized depot files. Run local setup afterward. Subscription lookup displays IDs or writes a new portable list without applying it. Review the list before selecting it with `--mods`. Neither the list nor the installation state contains the account name.
+
+To request missing IDs anonymously, add `--download` to an explicit selection, for example `./games/zero-sievert/install.sh --mods-only --mod 3469706039 --download`. This never falls back to a personal login. In local trials Steam denied anonymous downloads of Stackable Grenades and Questline Enabler with a missing depot key. Use the existing cache or `--source` with available local files in that case.
+
+## Recovery
+
+- Managed folder names and hashes live in `.zero-sievert/state.json`. Conflicting names and local edits stop replacement. On a folder rename, the installer updates matching keys in `mods_enabled.json` and names in `mods_order.json` to preserve enabled flags and load order. Previous versions of the folders and changed preference files go under `.zero-sievert/previous-*/`. Final file moves roll back on caught errors. DLL setup and profile assets are separate steps.
+- Keep `.zero-sievert/vanilla-*.win` and the state file together. A legacy ZS+ patch with no matching state stays in place, with a warning. To reapply it, supply the matching original `VM/data.win` and select ID `3825131148`. Hashes detect changes and do not authenticate the publisher.
+- Main and VM DLL backups retain their relative paths under `_steam_api_backup/`. A previously configured matching DLL without its original stays in place when its settings are complete. Restore an original DLL from your game files before upgrading that component. Existing player settings are preserved.
+- Run `python3 -B -m unittest discover -b -s games/zero-sievert/tests` for disposable tests with stand-ins for SteamCMD, Wine and the patcher.
 
 ## Launch
 
@@ -88,7 +98,7 @@ Leave the terminal open while you play. Closing it stops the game.
 
 A successful launch reaches the main menu. The boot and menu videos can fail with `C00D36BB` because Wine has no Media Foundation H.264 decoder. The menu still loads.
 
-In the Mods screen, turn on the mods you want. Installed local mods load from `Mods/`. Discover and Dev Picks show "Couldn't reach Steam." Goldberg does not provide the live Workshop catalog. Subscribed mods installed by the script still load.
+In the Mods screen, turn on the mods you want. Installed local mods load from `Mods/`. Discover and Dev Picks show "Couldn't reach Steam." Goldberg does not provide the live Workshop catalog. Use the Installed tab for local mods.
 
 ## Saves and logs
 
@@ -122,7 +132,7 @@ Init: Done!
 
 Ordinary mods go in `Mods/<meta.ini name>/` with `init.script` and `meta.ini` at the top of that folder. Questline Enabler looks up that `meta.ini` name, so a Workshop title such as `Questline Enabler [Automatic Installation!]` has to be installed under `Questline Enabler`. The installer also changes Questline Enabler's `init.script` so the save-slot UI override can read the mod folder. This game's Catspeak hides `let` variables from functions, and the stock script stores that folder on a `let`.
 
-ZS+ needs the VM patch. The installer patches `VM/data.win` and leaves the main `ZERO Sievert.exe` build untouched. After a game or ZS+ update, run `./games/zero-sievert/install.sh` again.
+ZS+ needs the VM patch. The installer patches `VM/data.win` and leaves the main `ZERO Sievert.exe` build untouched. After a game or ZS+ update, run `./games/zero-sievert/install.sh --mod 3825131148` with the current item files.
 
 ## Troubleshooting
 
@@ -133,12 +143,8 @@ ZS+ needs the VM patch. The installer patches `VM/data.win` and leaves the main 
 | macOS blocks Wine | System Settings > Privacy & Security > Open Anyway for Wine Stable |
 | `Operation not permitted` during MetalVulkan install | Allow Terminal under System Settings > Privacy & Security > App Management, then run the install script again |
 | Black screen, or DXVK skips the GPU | Launch with `./games/zero-sievert/launch.sh` from a normal terminal |
-| Mods folder is empty after install | Subscribe first, set `STEAM_USER`, then run the install script again |
-| ZS+ is subscribed and the game still starts the vanilla exe | Run the install script again and confirm `VM/data.win` was patched |
-| Questline Enabler says `mm_sidebar_saveslots.ui` was not found | Run the install script again so the folder name and `init.script` patch are applied |
+| Mods folder is empty after install | Check `--list-cached` and select IDs with `--mod` |
+| ZS+ is selected and the game still starts the vanilla exe | Select `--mod 3825131148` and inspect the patch log |
+| Questline Enabler says `mm_sidebar_saveslots.ui` was not found | Reinstall with `--mod 3494318014` |
 | Discover or Dev Picks says it could not reach Steam | Expected with Goldberg. Use the Installed tab for mods already copied into `Mods/` |
 | Boot or menu video fails with `C00D36BB` | Expected. Continue to the main menu |
-
-## Repair
-
-`app_update validate` restores the original Steam DLLs and `VM/data.win`. Run `./games/zero-sievert/install.sh` again after a validate, then launch with `./games/zero-sievert/launch.sh`.

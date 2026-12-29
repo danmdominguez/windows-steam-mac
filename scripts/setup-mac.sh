@@ -39,6 +39,10 @@ clear_quarantine "$(resolve_wine_app)"
 info "Wine: $WINE_BIN"
 "$WINE_BIN" --version
 
+if [ "${SKIP_STEAMCMD:-0}" = 1 ]; then
+  info "Wine setup complete. Skipped SteamCMD."
+  exit 0
+fi
 STEAMCMD_DIR="${STEAMCMD_DIR:-$HOME/SteamCMD}"
 if [ ! -x "$STEAMCMD_DIR/steamcmd.sh" ]; then
   info "Installing SteamCMD into $STEAMCMD_DIR"

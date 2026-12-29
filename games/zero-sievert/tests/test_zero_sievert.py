@@ -1,0 +1,448 @@
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+GAME_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(GAME_DIR / "lib"))
+import zero_sievert as z
+
+
+def data(tag):
+    body = b"GEN8" + tag + bytes(1024 * 1024)
+    return b"FORM" + len(body).to_bytes(4, "little") + body
+
+
+class Installer(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.game = Path(tmp.name) / "game"
+        self.vm = self.game / "VM"
+        self.vm.mkdir(parents=True)
+        self.mods = self.game / "Mods"
+        self.mods.mkdir()
+        self.content = self.game / "steamapps/workshop/content" / z.APP
+        self.content.mkdir(parents=True)
+        self.state = self.game / ".zero-sievert/state.json"
+        self.state.parent.mkdir()
+        self.wine = Path(tmp.name) / "wine"
+        self.wine.write_text('#!/bin/sh\ncp "$3" "$7"\nexit 0\n')
+        self.wine.chmod(0o755)
+        env = patch.dict(os.environ, WINEPREFIX=tmp.name, WINE=str(self.wine),
+                         CACHE_DIR=tmp.name, STEAM_USER="", MVK=str(self.wine))
+        env.start()
+        self.addCleanup(env.stop)
+
+    def sync(self, ids):
+        state = json.loads(self.state.read_text()) if self.state.exists() else {}
+        z.synchronize(self.game, self.state, state, ids, sync=ids is not None)
+        return json.loads(self.state.read_text())
+
+    def mod(self, name, item="1"):
+        path = self.content / item
+        path.mkdir(exist_ok=True)
+        (path / "meta.ini").write_text("name=" + name)
+        return path
+
+    def test_names(self):
+        marker = self.game / "keep"
+        marker.touch()
+        for name in (".", "..", "", "../VM", "x/y", "x\\y"):
+            self.mod(name)
+            with self.assertRaises(ValueError):
+                self.sync({"1"})
+            self.assertTrue(marker.exists())
+        self.mod("Café")
+        self.mod("CAFE\u0301", "2")
+        with self.assertRaises(ValueError):
+            self.sync({"1", "2"})
+        self.assertFalse(list(self.mods.iterdir()))
+
+    def test_links_and_unmanaged(self):
+        src = self.mod("Local")
+        (self.mods / "Local").mkdir()
+        with self.assertRaises(ValueError):
+            self.sync({"1"})
+        (self.mods / "Local").rmdir()
+        (self.mods / "Local").symlink_to(self.game)
+        with self.assertRaises(ValueError):
+            self.sync({"1"})
+        (self.mods / "Local").unlink()
+        (src / "link").symlink_to(self.game)
+        with self.assertRaises(ValueError):
+            self.sync({"1"})
+        self.mods.rmdir()
+        self.mods.symlink_to(self.game)
+        with self.assertRaises(ValueError):
+            self.sync({"1"})
+
+    def test_vm_conflicts(self):
+        link = self.vm / "Mods"
+        link.touch()
+        with self.assertRaises(ValueError):
+            self.sync(set())
+        link.unlink()
+        link.symlink_to(self.vm)
+        with self.assertRaises(ValueError):
+            self.sync(set())
+        link.unlink()
+        link.mkdir()
+        (link / "keep").touch()
+        with self.assertRaises(ValueError):
+            self.sync(set())
+        self.assertTrue((link / "keep").exists())
+
+    def test_migration_updates_and_removal(self):
+        src = self.mod("New")
+        shutil.copytree(src, self.mods / "Old")
+        self.sync({"1"})
+        self.assertFalse((self.mods / "Old").exists())
+        (src / "version").write_text("two")
+        self.sync({"1"})
+        self.assertEqual((self.mods / "New/version").read_text(), "two")
+        self.sync(set())
+        self.sync(None)
+        self.assertFalse((self.mods / "New").exists())
+        self.assertTrue(list(self.state.parent.glob("previous-*/Mods/New/version")))
+
+    def test_legacy_preferences(self):
+        src = self.mod("New")
+        shutil.copytree(src, self.mods / "Old")
+        z.profile_dir().mkdir(parents=True)
+        enabled = z.profile_dir() / "mods_enabled.json"
+        order = z.profile_dir() / "mods_order.json"
+        enabled.write_text('{"Old":false,"Other":true}')
+        order.write_text('["Other","Old","New"]')
+        with self.assertRaisesRegex(ValueError, "Conflicting mod preferences"):
+            self.sync({"1"})
+        self.assertTrue((self.mods / "Old").is_dir())
+        order.write_text('["Other","Old"]')
+        replace = Path.replace
+        def fail_state(path, dest):
+            if dest == self.state:
+                raise OSError("full")
+            return replace(path, dest)
+        with patch.object(Path, "replace", fail_state):
+            with self.assertRaises(OSError):
+                self.sync({"1"})
+        self.assertEqual(json.loads(order.read_text()), ["Other", "Old"])
+        self.assertEqual(json.loads(enabled.read_text()), {"Old": False, "Other": True})
+        self.assertTrue((self.mods / "Old").is_dir())
+        self.sync({"1"})
+        self.assertEqual(json.loads(order.read_text()), ["Other", "New"])
+        self.assertEqual(json.loads(enabled.read_text()), {"New": False, "Other": True})
+        self.assertTrue(list(self.state.parent.glob("previous-*/ZERO_Sievert/mods_order.json")))
+
+    def test_offline_local_change(self):
+        src = self.mod("A")
+        self.sync({"1"})
+        src.rename(self.content / "gone")
+        self.sync(None)
+        (self.mods / "A/manual").touch()
+        with self.assertRaises(ValueError):
+            self.sync(set())
+        self.assertTrue((self.mods / "A/manual").exists())
+
+    def test_qle(self):
+        src = self.mod("Q", z.QUEST) / "init.script"
+        src.write_text("  let  qle_context= QLE_GetContext( ) -- note")
+        self.sync({z.QUEST})
+        target = self.mods / "Q/init.script"
+        self.assertEqual(target.read_text(), "  qle_context= QLE_GetContext( ) -- note")
+        src.write_text(target.read_text())
+        self.sync({z.QUEST})
+        src.write_text("other")
+        with self.assertRaises(ValueError):
+            self.sync({z.QUEST})
+        self.assertTrue(target.read_text().startswith("  qle_context"))
+
+    def test_rollback(self):
+        self.mod("A")
+        self.sync({"1"})
+        self.mod("B")
+        with patch.object(Path, "replace", side_effect=OSError("full")):
+            with self.assertRaises(OSError):
+                self.sync({"1"})
+        self.assertTrue((self.mods / "A").exists())
+        self.assertFalse((self.mods / "B").exists())
+
+    def test_status(self):
+        status = f"Local workshop items for App {z.APP}: \n Workshop Content folder : x\n"
+        end = "Unloading Steam API...OK"
+        self.assertEqual(z.subscriptions(status + end), set())
+        self.assertEqual(z.subscriptions(status + "- Item 12 : subscribed, updated required\n" + end), {"12"})
+        split = "- Item 12 : \nsubscribed, \ninstalled (171618 bytes), \n"
+        self.assertEqual(z.subscriptions(status + split + end), {"12"})
+        for text in ("", status, status + "new format\n" + end, "ERROR!" + status + end):
+            with self.assertRaises(ValueError):
+                z.subscriptions(text)
+        with self.assertRaises(ValueError):
+            self.sync({"12"})
+
+    def cli(self, *args, **overrides):
+        env = dict(os.environ, HOME=str(self.game.parent), INSTALL_DIR=str(self.game),
+                   STEAM_USER="unused-account", STEAMCMD=str(self.game.parent / "absent"),
+                   INSTALL_METALVULKAN="0")
+        env.update(overrides)
+        return subprocess.run([GAME_DIR / "install.sh", *args],
+                              capture_output=True, text=True, env=env)
+
+    def test_local_cli(self):
+        (self.game / "ZERO Sievert.exe").touch()
+        self.mod("Selected")
+        self.mod("Unselected", "2")
+        result = self.cli("--mods-only", "--mod", "1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], str(GAME_DIR / "launch.sh"))
+        self.assertEqual([p.name for p in self.mods.iterdir()], ["Selected"])
+        self.assertNotIn("unused-account", self.state.read_text())
+        self.assertNotIn("subscriptions", self.state.read_text())
+        ids = self.game / "selection.json"
+        self.assertEqual(self.cli("--export-mods", ids).returncode, 0)
+        self.assertEqual(z.read_selection(ids), {"1"})
+        self.assertNotEqual(self.cli("--export-mods", ids).returncode, 0)
+        self.assertEqual(self.cli("--mods-only", "--mod", "2").returncode, 0)
+        self.assertEqual(self.cli("--mods-only", "--mods", ids).returncode, 0)
+        self.assertTrue((self.mods / "Unselected").exists())
+        self.assertEqual(self.cli("--mods-only", "--mods", ids, "--sync").returncode, 0)
+        self.assertFalse((self.mods / "Unselected").exists())
+        self.assertIn("Selected", self.cli("--list-mods").stdout)
+        self.assertIn("Unselected", self.cli("--list-cached").stdout)
+        self.assertFalse((self.game.parent / "drive_c").exists())
+
+    def test_external_source_and_default_selection(self):
+        (self.game / "ZERO Sievert.exe").touch()
+        folder = self.game.parent / "items"
+        folder.mkdir()
+        self.mod("Other").rename(folder / "1")
+        (self.game / "mods.json").write_text('[1]')
+        result = self.cli("--mods-only", "--source", folder)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.mods / "Other").exists())
+        for invalid in ('{"app_id":"9","mods":[]}', '[{"id":".."}]', '["0"]', 'null'):
+            (self.game / "mods.json").write_text(invalid)
+            self.assertNotEqual(self.cli("--mods-only").returncode, 0)
+        self.assertNotEqual(self.cli("--sync").returncode, 0)
+        self.assertIn("Missing local IDs", self.cli("--mods-only", "--mod", "99").stderr)
+        self.assertEqual(self.cli("--mods-only", "--mod", "1", "--source", folder).returncode, 0)
+
+    def test_optional_actions(self):
+        command = self.game.parent / "steamcmd"
+        command.write_text("""#!/bin/bash
+echo "$*" >> "$HOME/calls"
+case "$*" in
+  *"+login unused-account +workshop_status 1782120 +quit")
+    echo 'Local workshop items for App 1782120:'
+    echo ' Workshop Content folder : example'
+    echo '- Item 123 : subscribed, updated required'
+    echo 'Unloading Steam API...OK' ;;
+  *"+login anonymous +workshop_download_item 1782120 123 validate +quit")
+    echo 'ERROR! Download item 123 failed (Failure).' ;;
+  *"+login anonymous +workshop_download_item 1782120 456 validate +quit")
+    dir="$INSTALL_DIR/steamapps/workshop/content/1782120/456"
+    mkdir -p "$dir"
+    echo name=Download > "$dir/meta.ini"
+    echo 'Success. Downloaded item 456 to example' ;;
+  *"+login unused-account +app_update 1782120 validate +quit")
+    touch "$INSTALL_DIR/steamapps/appmanifest_1782120.acf" ;;
+  *) exit 3 ;;
+esac
+""")
+        command.chmod(0o755)
+        def run(*args):
+            return self.cli(*args, STEAMCMD=str(command))
+        calls = self.game.parent / "calls"
+        self.assertIn("Supply Windows files", run().stderr)
+        self.assertFalse(calls.exists())
+        (self.game / "ZERO Sievert.exe").touch()
+        self.assertEqual(run("--mods-only").returncode, 0)
+        self.assertFalse(calls.exists())
+        before = self.state.read_bytes()
+        ids = self.game.parent / "ids.json"
+        self.assertEqual(run("--import-subscriptions", ids).returncode, 0)
+        self.assertEqual(z.read_selection(ids), {"123"})
+        self.assertEqual(self.state.read_bytes(), before)
+        self.assertNotIn("app_update", calls.read_text())
+        self.assertIn("Anonymous download incomplete", run("--mods-only", "--mod", "123", "--download").stderr)
+        self.assertEqual(self.state.read_bytes(), before)
+        self.assertEqual(run("--mods-only", "--mod", "456", "--download").returncode, 0)
+        self.assertTrue((self.mods / "Download").exists())
+        self.assertEqual(run("--download-depot").returncode, 0)
+        self.assertEqual(len(calls.read_text().splitlines()), 4)
+        self.assertNotIn("unused-account", self.state.read_text())
+
+    def test_authenticated_download_by_id(self):
+        (self.game / "ZERO Sievert.exe").touch()
+        command = self.game.parent / "steamcmd"
+        calls = self.game.parent / "calls"
+        command.write_text("""#!/bin/bash
+set -eu
+printf '%s\\n' "$@" >> "$HOME/calls"
+if [ -n "${STEAM_USER:-}" ]; then exit 5; fi
+for id in 123 789; do
+    dir="$INSTALL_DIR/steamapps/workshop/content/1782120/$id"
+    mkdir -p "$dir"
+    echo "name=Download$id" > "$dir/meta.ini"
+    echo "Success. Downloaded item $id to example"
+done
+""")
+        command.chmod(0o755)
+        self.mod("Already cached", "456")
+        ids = self.game.parent / "mods.json"
+        ids.write_text('["456", "789", "123"]')
+        args = ["--mods-only", "--mods", ids, "--mod", "123", "--download", "--auth"]
+        def run(user):
+            return self.cli(*args, STEAMCMD=str(command), STEAM_USER=user)
+        for invalid in ("", "anonymous", "+workshop_status", "user password"):
+            self.assertIn("requires a Steam account", run(invalid).stderr)
+        self.assertIn("--auth requires --download", self.cli("--mod", "123", "--auth").stderr)
+        self.assertFalse(calls.exists())
+        proc = run("test_user")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        expected = ["+@sSteamCmdForcePlatformType", "windows", "+force_install_dir",
+                    str(self.game.resolve()), "+login", "test_user",
+                    "+workshop_download_item", z.APP, "123", "validate",
+                    "+workshop_download_item", z.APP, "789", "validate", "+quit"]
+        self.assertEqual(calls.read_text().splitlines(), expected)
+        self.assertNotIn("test_user", self.state.read_text())
+        self.assertEqual(set(json.loads(self.state.read_text())["mods"]), {"123","456","789"})
+        self.assertEqual(run("").returncode, 0)
+        self.assertEqual(calls.read_text().splitlines(), expected)
+        previous = self.state.read_bytes()
+        ids.write_text('["999"]')
+        self.assertIn("Authenticated download incomplete", run("test_user").stderr)
+        self.assertEqual(previous, self.state.read_bytes())
+        self.assertEqual(calls.read_text().count("+login"), 2)
+
+    def test_no_manifest_required(self):
+        self.setup_plus()
+        self.build.unlink()
+        first = self.sync({z.PLUS})
+        self.assertIsNone(first["patch"]["build"])
+        self.assertEqual(first, self.sync({z.PLUS}))
+
+    def setup_plus(self):
+        self.active = self.vm / "data.win"
+        self.active.write_bytes(data(b"first"))
+        (self.vm / "ZERO Sievert.exe").touch()
+        self.build = self.game / f"steamapps/appmanifest_{z.APP}.acf"
+        self.build.write_text('"buildid" "1"')
+        src = self.mod("ZS+", z.PLUS)
+        (src / "Windows").mkdir()
+        with zipfile.ZipFile(src / "Windows/UTMT_CLI_v0.9.2.0-Windows.zip", "w") as archive:
+            archive.writestr("UndertaleModCli.exe", "test")
+        (src / "patch").mkdir()
+        self.script = src / "patch/zsmp_patch_vm.csx"
+        self.script.write_text("one")
+        self.wine.write_text("""#!/usr/bin/env python3
+from pathlib import Path
+import sys
+body = Path(sys.argv[3]).read_bytes()[8:] + b'zsmp_game_signature' + Path(sys.argv[5]).read_bytes()
+Path(sys.argv[7]).write_bytes(b'FORM'+len(body).to_bytes(4,'little')+body)
+""")
+
+    def test_patch_lifecycle(self):
+        self.setup_plus()
+        first = self.sync({z.PLUS})
+        with patch.object(subprocess, "run", side_effect=AssertionError):
+            self.assertEqual(first, self.sync({z.PLUS}))
+        self.script.write_text("two")
+        self.sync({z.PLUS})
+        self.assertTrue(self.active.read_bytes().endswith(b"two"))
+        self.build.write_text('"buildid" "2"')
+        with self.assertRaises(ValueError):
+            self.sync({z.PLUS})
+        self.active.write_bytes(data(b"second"))
+        self.sync({z.PLUS})
+        self.assertIn(b"second", self.active.read_bytes())
+        self.sync(set())
+        self.assertEqual(self.active.read_bytes(), data(b"second"))
+
+    def test_vm_rollback(self):
+        self.setup_plus()
+        real = Path.replace
+        def fail_state(path, target):
+            if target == self.state:
+                raise OSError("full")
+            return real(path, target)
+        with patch.object(Path, "replace", fail_state):
+            with self.assertRaises(OSError):
+                self.sync({z.PLUS})
+        self.assertEqual(self.active.read_bytes(), data(b"first"))
+
+    def test_patcher_exit_and_bad_output(self):
+        self.setup_plus()
+        self.wine.write_text(self.wine.read_text() + "sys.exit(7)\n")
+        with self.assertRaisesRegex(ValueError, "exit 7"):
+            self.sync({z.PLUS})
+        self.wine.write_text('#!/bin/sh\ncp "$3" "$7"\n')
+        with self.assertRaises(ValueError):
+            self.sync({z.PLUS})
+        self.wine.write_text('#!/bin/sh\necho zsmp_game_signature > "$7"\n')
+        with self.assertRaises(ValueError):
+            self.sync({z.PLUS})
+        self.assertEqual(self.active.read_bytes(), data(b"first"))
+
+    def test_legacy_and_damaged_backup(self):
+        self.setup_plus()
+        self.active.write_bytes(data(b"zsmp_game_signature"))
+        self.assertIsNone(self.sync({z.PLUS})["patch"])
+        self.assertEqual(self.active.read_bytes(), data(b"zsmp_game_signature"))
+        self.active.write_bytes(data(b"first"))
+        self.sync({z.PLUS})
+        next(self.state.parent.glob("vanilla-*")).write_bytes(b"bad")
+        with self.assertRaises(ValueError):
+            self.sync({z.PLUS})
+
+    def test_shell_and_dll_backups(self):
+        root = Path(os.environ["CACHE_DIR"]) / "gbe_fork/extract/release"
+        for file in ("regular/x64/steam_api64.dll", "steamclient_experimental/steamclient_loader_x64.exe",
+                     "tools/generate_interfaces/generate_interfaces_x64.exe"):
+            (root / file).parent.mkdir(parents=True)
+            (root / file).write_text("replacement")
+        self.wine.write_text('#!/bin/sh\ncp "$2" steam_interfaces.txt\n')
+        (self.game / "ZERO Sievert.exe").touch()
+        for path in (self.game, self.vm):
+            (path / "steam_api64.dll").write_text(path.name)
+        env = dict(os.environ, INSTALL_DIR=str(self.game), INSTALL_METALVULKAN="0",
+                   STEAM_USER="unused-account", HOME=str(self.game.parent), STEAMCMD="/absent")
+        cmd = [GAME_DIR / "install.sh"]
+        def run():
+            return subprocess.run(cmd, env=env, capture_output=True, text=True)
+        self.assertIn("Missing MoltenVK", run().stderr)
+        # Put the fake Wine executable under a private bin directory.
+        binary = self.wine.parent / "bin/wine"
+        binary.parent.mkdir()
+        shutil.copy2(self.wine, binary)
+        env["WINE"] = str(binary)
+        for file in ("lib/wine/x86_64-unix/metalvulkan/libMoltenVK.dylib", "drive_c/windows/system32/d3d11.dll"):
+            path = self.wine.parent / file
+            path.parent.mkdir(parents=True)
+            path.touch()
+        for version in ("replacement", "upgrade", "upgrade"):
+            (root / "regular/x64/steam_api64.dll").write_text(version)
+            proc = run()
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+        for path in (self.game, self.vm):
+            backup = self.game / "_steam_api_backup" / path.relative_to(self.game) / "steam_api64.dll.original"
+            self.assertEqual(backup.read_text(), path.name)
+            self.assertEqual((path / "steam_settings/steam_interfaces.txt").read_text(), path.name)
+        config = self.vm / "steam_settings/configs.user.ini"
+        self.assertIn("account_name=Player", config.read_text())
+        config.write_text("custom")
+        self.assertEqual(run().returncode, 0)
+        self.assertEqual(config.read_text(), "custom")
+        backup.unlink()
+        proc = run()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("Original backup unavailable", proc.stdout)
+        self.assertFalse(backup.exists())
+        (self.vm / "steam_settings/steam_interfaces.txt").unlink()
+        self.assertIn("Missing original", run().stderr)
