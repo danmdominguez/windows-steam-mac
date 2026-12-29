@@ -4,6 +4,8 @@ Intravenous is a Windows Love2D game, Steam app `1486630`. Mac Steam will not do
 
 ## Install
 
+Run `./scripts/setup-mac.sh` first if Wine Stable or SteamCMD is missing.
+
 ```bash
 export STEAM_USER=your_steam_account
 ./games/intravenous/install.sh

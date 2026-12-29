@@ -1,5 +1,5 @@
 #!/bin/bash
-# Check and install the Mac tools this repo needs, except Wine itself.
+# Install the Mac tools this repo needs, including Wine Stable.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=lib.sh
@@ -8,25 +8,34 @@ source "$ROOT/scripts/lib.sh"
 [ "$(uname -s)" = Darwin ] || die "this repo is for macOS"
 [ "$(uname -m)" = arm64 ] || info "these notes were tested on Apple Silicon; Intel Macs are untested"
 
+need_cmd curl
+need_cmd tar
+need_cmd xattr
+if ! command -v python3 >/dev/null 2>&1 || ! python3 -c 'import sys' >/dev/null 2>&1; then
+  die "python3 is required. Install Apple Command Line Tools with: xcode-select --install"
+fi
+
+ensure_homebrew
+
 if ! /usr/bin/pgrep -q oahd; then
   info "Installing Rosetta 2"
   softwareupdate --install-rosetta --agree-to-license
 fi
 
-need_cmd curl
-need_cmd python3
-need_cmd tar
-
 if ! command -v 7z >/dev/null 2>&1 && ! command -v 7zz >/dev/null 2>&1; then
-  if command -v brew >/dev/null 2>&1; then
-    info "Installing p7zip"
-    brew install p7zip
-  else
-    die "install 7-Zip (brew install p7zip) so Goldberg's .7z archive can be extracted"
-  fi
+  info "Installing p7zip"
+  brew install p7zip
 fi
 
+if ! command -v innoextract >/dev/null 2>&1; then
+  info "Installing innoextract"
+  brew install innoextract
+fi
+
+"$ROOT/scripts/install-wine.sh"
+
 WINE_BIN="$(find_wine)"
+clear_quarantine "$(resolve_wine_app)"
 info "Wine: $WINE_BIN"
 "$WINE_BIN" --version
 

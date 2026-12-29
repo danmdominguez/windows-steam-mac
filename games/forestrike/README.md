@@ -4,6 +4,8 @@ Forestrike is a Windows Unity game, Steam app `2325920`. These steps download th
 
 ## Install
 
+Run `./scripts/setup-mac.sh` first if Wine Stable or SteamCMD is missing.
+
 ```bash
 export STEAM_USER=your_steam_account
 ./games/forestrike/install.sh
@@ -14,7 +16,7 @@ The install script does all of this:
 1. Download the Windows depot into `~/Games/Forestrike` if `Forestrike.exe` is missing.
 2. Keep the original `Forestrike_Data/Plugins/x86_64/steam_api64.dll`. A backup is stored in `_steam_api_backup/`.
 3. Install Goldberg's steamclient loader into `_goldberg_loader/`, including `extra_dlls/steamclient_extra_x64.dll`.
-4. Write `ColdClientLoader.ini` with this Mac's game path, app ID `2325920`, and forced injection.
+4. Write `ColdClientLoader.ini` with the game path, app ID `2325920`, and forced injection.
 5. Install MetalVulkan into Wine Stable and `~/.wine`.
 
 If the Windows files are already in another folder:
@@ -23,7 +25,7 @@ If the Windows files are already in another folder:
 INSTALL_DIR="/path/to/Forestrike" ./games/forestrike/install.sh
 ```
 
-MetalVulkan writes into the Wine app bundle. macOS may ask for permission the first time.
+MetalVulkan writes into the Wine app bundle. If macOS says "Operation not permitted", allow Terminal under System Settings > Privacy & Security > App Management, then run `./games/forestrike/install.sh` again.
 
 ## Launch
 

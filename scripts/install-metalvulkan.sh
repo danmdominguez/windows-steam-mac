@@ -8,8 +8,23 @@ source "$ROOT/scripts/lib.sh"
 need_cmd curl
 need_cmd tar
 WINE_BIN="$(find_wine)"
+WINE_APP="$(resolve_wine_app)"
 PKG_DIR="$CACHE_DIR/metalvulkan"
 mkdir -p "$PKG_DIR"
+
+extract_archive() {
+  local archive="$1"
+  local dest="$2"
+  if tar -xf "$archive" -C "$dest" 2>/dev/null; then
+    return 0
+  fi
+  if ! command -v zstd >/dev/null 2>&1; then
+    ensure_homebrew
+    info "Installing zstd"
+    brew install zstd
+  fi
+  tar -xf "$archive" -C "$dest"
+}
 
 packages=(
   "vkd3d-proton-${METALVULKAN_TAG}-x86_64"
@@ -28,7 +43,7 @@ for name in "${packages[@]}"; do
       curl -fL "$url" -o "$archive"
     fi
     info "Extracting $name"
-    tar -xf "$archive" -C "$PKG_DIR"
+    extract_archive "$archive" "$PKG_DIR"
   fi
 done
 
@@ -36,9 +51,11 @@ INSTALLER="$PKG_DIR/metalvulkan-wine-${METALVULKAN_TAG}/install-metalvulkan.sh"
 [ -x "$INSTALLER" ] || die "MetalVulkan installer missing: $INSTALLER"
 
 info "Installing MetalVulkan into $WINEPREFIX"
-info "This writes into the Wine app bundle, so macOS may ask for permission."
-"$INSTALLER" --wine "$WINE_APP" --prefix "$WINEPREFIX" --packages "$PKG_DIR"
+info "This writes into the Wine app bundle."
+if ! "$INSTALLER" --wine "$WINE_APP" --prefix "$WINEPREFIX" --packages "$PKG_DIR"; then
+  die "MetalVulkan could not write into $WINE_APP. If macOS said Operation not permitted, allow this terminal under System Settings > Privacy & Security > App Management, then run this script again."
+fi
 
 MVK="$(metalvulkan_dir "$WINE_BIN")/libMoltenVK.dylib"
-[ -f "$MVK" ] || die "MetalVulkan MoltenVK was not installed at $MVK"
+[ -f "$MVK" ] || die "MetalVulkan MoltenVK was not installed at $MVK. If macOS blocked the write, allow this terminal under System Settings > Privacy & Security > App Management, then run this script again."
 info "MetalVulkan ready: $MVK"

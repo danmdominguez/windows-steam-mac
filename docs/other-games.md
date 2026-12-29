@@ -1,6 +1,8 @@
 # Other Windows Steam games on Mac
 
-Use this when the game is not Intravenous or Forestrike. Those two games have complete install scripts. A different game needs the same download and Goldberg steps, then the extra fix that matches the failure.
+Use this when the game is not Intravenous, Forestrike, or ZERO Sievert. Those games have complete install scripts. A different game needs the same download and Goldberg steps, then the extra fix that matches the failure.
+
+Run `./scripts/setup-mac.sh` first so Wine Stable and SteamCMD are installed.
 
 ## 1. Download the Windows files
 

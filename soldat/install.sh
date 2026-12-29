@@ -3,7 +3,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
-INSTALL_DIR="${INSTALL_DIR:-$HOME/Games/Soldat}"
+GAME_ROOT="${GAME_ROOT:-$HOME/Games}"
+INSTALL_DIR="${INSTALL_DIR:-$GAME_ROOT/Soldat}"
 CACHE_DIR="${CACHE_DIR:-$HOME/.cache/windows-steam-mac/soldat}"
 DMG_URL="https://update.soldat.pl/updates/soldatlauncher-0.1.0.dmg"
 WIN_URL="https://static.soldat.pl/downloads/soldat1711.zip"
@@ -19,6 +20,21 @@ need_cmd curl
 need_cmd python3
 need_cmd hdiutil
 need_cmd unzip
+if [ "$(uname -m)" = arm64 ] && ! /usr/bin/pgrep -q oahd; then
+  info "Installing Rosetta 2"
+  softwareupdate --install-rosetta --agree-to-license
+fi
+if ! command -v innoextract >/dev/null 2>&1; then
+  if [ -x /opt/homebrew/bin/brew ]; then
+    eval "$(/opt/homebrew/bin/brew shellenv)"
+  elif [ -x /usr/local/bin/brew ]; then
+    eval "$(/usr/local/bin/brew shellenv)"
+  fi
+  if command -v brew >/dev/null 2>&1; then
+    info "Installing innoextract"
+    brew install innoextract
+  fi
+fi
 need_cmd innoextract
 
 mkdir -p "$CACHE_DIR" "$INSTALL_DIR"
@@ -64,6 +80,7 @@ if [ ! -d "$APP" ]; then
     OWN_MOUNT=1
   fi
   cp -R "$MOUNT/soldatlauncher.app" "$APP"
+  xattr -dr com.apple.quarantine "$APP" >/dev/null 2>&1 || true
   if [ "$OWN_MOUNT" -eq 1 ]; then
     hdiutil detach "$MOUNT" >/dev/null
     rmdir "$MOUNT"
@@ -150,6 +167,9 @@ for folder in gostek-gfx weapons-gfx guns-gfx; do
 done
 rm -rf "$INSTALL_DIR/config"
 cp -R "$ROOT/config" "$INSTALL_DIR/config"
+
+xattr -dr com.apple.quarantine "$APP" >/dev/null 2>&1 || true
+xattr -dr com.apple.quarantine "$RES/Soldat Client.app" >/dev/null 2>&1 || true
 
 info "Soldat is ready. Launch with:"
 info "  $ROOT/launch.sh"

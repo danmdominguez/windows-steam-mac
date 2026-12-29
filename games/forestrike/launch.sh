@@ -14,6 +14,7 @@ LOADER="$INSTALL_DIR/_goldberg_loader"
 [ -f "$INSTALL_DIR/Forestrike.exe" ] || die "Forestrike.exe missing in $INSTALL_DIR"
 
 WINE_BIN="$(find_wine)"
+clear_quarantine "$(resolve_wine_app)"
 MVK_DIR="$(metalvulkan_dir "$WINE_BIN")"
 WINE_LIB="$(wine_lib_dir "$WINE_BIN")"
 [ -f "$MVK_DIR/libMoltenVK.dylib" ] || die "MetalVulkan MoltenVK missing. Run scripts/install-metalvulkan.sh"
