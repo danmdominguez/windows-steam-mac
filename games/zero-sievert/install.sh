@@ -37,7 +37,7 @@ fi
 "$ROOT/scripts/install-metalvulkan.sh"
 
 python3 - "$INSTALL_DIR" "$APP_ID" "$ZS_PLUS_ID" <<'PY'
-import json, shutil, sys, urllib.request
+import json, os, shutil, sys, urllib.request
 from pathlib import Path
 
 install_dir = Path(sys.argv[1])
@@ -89,12 +89,29 @@ if content_dir.is_dir():
         if dest.exists():
             shutil.rmtree(dest)
         shutil.copytree(src, dest)
+        # Questline Enabler stores its loader context in a Catspeak `let`.
+        # Functions in this game's Catspeak cannot see `let` variables, so
+        # QLE_FindModRoot() never reads file_path and the UI override fails.
+        if item_id == "3494318014":
+            init_script = dest / "init.script"
+            init_text = init_script.read_text(errors="replace")
+            patched = init_text.replace(
+                "let qle_context = QLE_GetContext()",
+                "qle_context = QLE_GetContext()",
+                1,
+            )
+            if patched == init_text:
+                raise SystemExit(f"Questline Enabler init.script was missing the context lookup in {init_script}")
+            init_script.write_text(patched)
+            print("Patched Questline Enabler so the UI override can read its mod folder")
         print(f"{item_id}: {title} -> {dest}")
 else:
     print("No Workshop content downloaded")
 
 # Questline Enabler reads installed_mods.json without checking that it exists.
-save_dir = Path.home() / ".wine/drive_c/users" / (Path.home().name) / "AppData/Local/ZERO_Sievert"
+wineprefix = Path(os.environ.get("WINEPREFIX", str(Path.home() / ".wine")))
+wine_user = os.environ.get("USER") or Path.home().name
+save_dir = wineprefix / "drive_c/users" / wine_user / "AppData/Local/ZERO_Sievert"
 save_dir.mkdir(parents=True, exist_ok=True)
 installed_mods = save_dir / "installed_mods.json"
 if not installed_mods.exists():
@@ -186,7 +203,8 @@ else:
     tmp.replace(vm_data)
     print("ZS+ patched VM/data.win")
 
-save_dir = Path.home() / ".wine/drive_c/users" / (os.environ.get("USER") or Path.home().name) / "AppData/Local/ZERO_Sievert"
+wineprefix = Path(os.environ.get("WINEPREFIX", str(Path.home() / ".wine")))
+save_dir = wineprefix / "drive_c/users" / (os.environ.get("USER") or Path.home().name) / "AppData/Local/ZERO_Sievert"
 save_dir.mkdir(parents=True, exist_ok=True)
 fonts = zs_dir / "patch" / "fonts"
 sounds = zs_dir / "patch" / "sounds"

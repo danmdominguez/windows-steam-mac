@@ -64,12 +64,15 @@ Details: [games/forestrike/](games/forestrike/)
 
 ## ZERO Sievert
 
+Subscribe to Workshop mods first, including ZS+ if you want that patch. Then:
+
 ```bash
+export STEAM_USER=your_steam_account
 ./games/zero-sievert/install.sh
 ./games/zero-sievert/launch.sh
 ```
 
-That downloads app `1782120` if needed, installs Goldberg, installs MetalVulkan, copies Workshop mods into `Mods/` under each mod's `meta.ini` name, patches ZS+ into the VM build when that item is subscribed, and launches with MoltenVK 1.4.3.
+That downloads app `1782120` if needed, installs Goldberg, installs MetalVulkan, copies Workshop mods into `Mods/` under each mod's `meta.ini` name, patches ZS+ into the VM build when that item is subscribed, and launches with MoltenVK 1.4.3. The first SteamCMD login has to happen in Terminal.app.
 
 If macOS blocks the MetalVulkan install with "Operation not permitted", allow Terminal under System Settings > Privacy & Security > App Management, then run the install script again.
 
