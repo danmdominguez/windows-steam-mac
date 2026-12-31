@@ -22,7 +22,9 @@ For a full install, use Python 3, Apple Command Line Tools, Rosetta 2 on Apple S
 
 When a Windows tool is needed, the installer makes a temporary copy of the wrapper, removes the game link and copied game profile, and runs the Goldberg interface generator or the Workshop-supplied ZS+ patcher there. The installer checks the tool exit code and output before using the result. The temporary copy is removed at the end of the install.
 
-Open **ZERO Sievert (Sikarugir)** in Finder under `~/Applications/Sikarugir/`. The installer prints the app path. Set `SIKARUGIR_APP` to an absolute path ending in `.app` to use another location. Use the same setting on subsequent runs. Keep the app on local storage. A sync provider can reapply Finder metadata during signing, which caused a signing failure when testing in a synced Documents folder.
+In Finder, open **Applications → ZERO Sievert (Sikarugir)**. Each successful Sikarugir setup creates a missing shortcut at `/Applications/ZERO Sievert (Sikarugir).app`. The actual app and its profile stay in `~/Applications/Sikarugir/` by default. Removing the shortcut leaves the app and saves in place. To restore it, quit the game and run `./games/zero-sievert/install.sh --sikarugir --wrapper-only`.
+
+If that name is taken or macOS denies access, the installer leaves existing items alone and prints the actual app path to open. Set `SIKARUGIR_APP` to an absolute path ending in `.app` to use another location. Use the same setting on subsequent runs. Keep the app on local storage. A sync provider can reapply Finder metadata during signing, which caused a signing failure when testing in a synced Documents folder.
 
 - The wrapper uses its own Wine engine and DXMT. The normal local mod selection and optional Steam download flags still apply.
 - The first install copies the ZERO Sievert profile from `WINEPREFIX` (default `~/.wine`) if present. Later installs reuse the wrapper and leave its saves in place. It must link to the same game directory.
@@ -77,6 +79,10 @@ Place the Windows game files, including the VM directory, in `~/Games/ZERO Sieve
 For a first graphics setup, run `INSTALL_METALVULKAN=1 ./games/zero-sievert/install.sh`. This modifies the shared Wine app and prefix. Other games can be affected. The installer may fetch missing Goldberg or graphics dependencies. It never updates the game depot or looks up subscriptions during local installation.
 
 ## Choose mods by Workshop ID
+
+Browse the [ZERO Sievert Workshop](https://steamcommunity.com/app/1782120/workshop/) in a browser. Copy the number after `?id=` on an item's page. For Sikarugir, quit the game and run, for example, `./games/zero-sievert/install.sh --sikarugir --mods-only --mod 3494318014` for a cached item. For missing items, see [download by ID](#download-by-id-without-subscribing).
+
+Use **Mods → Installed** to enable local mods. Both launchers use Goldberg, which can show “Cloud on” without a live Steam connection. That label does not confirm online save backups. Discover and Dev Picks can report “Couldn't reach Steam” because Goldberg does not fetch the live catalog. Optional SteamCMD authentication applies only to the installer.
 
 The default cache is `$INSTALL_DIR/steamapps/workshop/content/1782120/`. Each item is a folder named after its ID. For example, the Questline Enabler folder contains `3494318014/meta.ini` and `3494318014/init.script`. Use `--source` to specify another parent directory with the same layout.
 
@@ -145,7 +151,7 @@ To request missing IDs anonymously, add `--download` to an explicit selection, f
 
 ### Sikarugir
 
-Double-click the installed app. The installer selects `VM/ZERO Sievert.exe` when the VM contains the ZS+ signature and the main executable otherwise. Its startup script recreates the Steam app ID files. The wrapper disables Wine GStreamer because video initialization stalled in a local test. Boot and menu videos may be unavailable.
+Double-click **ZERO Sievert (Sikarugir)** in Applications. The installer selects `VM/ZERO Sievert.exe` when the VM contains the ZS+ signature and the main executable otherwise. Its startup script recreates the Steam app ID files. The wrapper disables Wine GStreamer because video initialization stalled in a local test. Boot and menu videos may be unavailable.
 
 ### Wine Stable
 
@@ -158,8 +164,6 @@ Use this script for the Wine Stable profile. It points Wine at MetalVulkan's Mol
 Leave the terminal open while you play. Closing it stops the game.
 
 A successful launch reaches the main menu. The boot and menu videos can fail with `C00D36BB` because Wine has no Media Foundation H.264 decoder. The menu still loads.
-
-In the Mods screen, turn on the mods you want. Installed local mods load from `Mods/`. Discover and Dev Picks show "Couldn't reach Steam." Goldberg does not provide the live Workshop catalog. Use the Installed tab for local mods.
 
 ## Saves and logs
 
@@ -213,5 +217,5 @@ ZS+ needs the VM patch. The installer patches `VM/data.win` and leaves the main 
 | Mods folder is empty after install | Check `--list-cached` and select IDs with `--mod` |
 | ZS+ is selected and the game still starts the vanilla exe | Select `--mod 3825131148` and inspect the patch log |
 | Questline Enabler shows an outdated sidebar warning | Rebuild with `--mods-only --mod 3494318014` and restart the game |
-| Discover or Dev Picks says it could not reach Steam | Expected with Goldberg. Use the Installed tab for mods already copied into `Mods/` |
+| Discover or Dev Picks says it could not reach Steam | [Browse the Workshop and install by ID](#choose-mods-by-workshop-id). Use **Installed** for local mods. |
 | Boot or menu video fails with `C00D36BB` | Expected. Continue to the main menu |

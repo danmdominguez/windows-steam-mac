@@ -36,7 +36,10 @@ class Installer(unittest.TestCase):
         self.wine = Path(tmp.name) / "wine"
         self.wine.write_text('#!/bin/sh\ncp "$3" "$7"\nexit 0\n')
         self.wine.chmod(0o755)
-        env = patch.dict(os.environ, WINEPREFIX=tmp.name, WINE=str(self.wine),
+        self.applications = Path(tmp.name) / "Applications"
+        self.applications.mkdir()
+        env = patch.dict(os.environ, SIKARUGIR_APPLICATIONS_DIR=str(self.applications),
+                         WINEPREFIX=tmp.name, WINE=str(self.wine),
                          CACHE_DIR=tmp.name, STEAM_USER="", MVK=str(self.wine))
         env.start()
         self.addCleanup(env.stop)
@@ -256,6 +259,23 @@ class Installer(unittest.TestCase):
         app.mkdir()
         self.assertIn("Not a configured", run().stderr)
 
+    def test_sikarugir_shortcut_conflicts(self):
+        sdk = z.sikarugir
+        shortcut = self.applications / sdk.NAME
+        shortcut.mkdir()
+        self.assertEqual(sdk.applications_shortcut(self.game), self.game)
+        self.assertFalse(shortcut.is_symlink())
+        shortcut.rmdir()
+        for destination in (self.vm, self.game / "missing"):
+            shortcut.symlink_to(destination)
+            self.assertEqual(sdk.applications_shortcut(self.game), self.game)
+            self.assertEqual(os.readlink(shortcut), str(destination))
+            shortcut.unlink()
+        with patch.object(Path, "symlink_to", side_effect=PermissionError("denied")) as create:
+            self.assertEqual(sdk.applications_shortcut(self.game), self.game)
+            create.assert_called_once()
+        self.assertFalse(shortcut.is_symlink())
+
     def test_sikarugir_profile_and_program(self):
         home = self.game.parent
         app = home / "Test.app"
@@ -265,6 +285,7 @@ class Installer(unittest.TestCase):
         source.mkdir(parents=True)
         (source / "slot.dat").write_text("initial")
         sdk = z.sikarugir
+        shortcut = self.applications / sdk.NAME
         def bootstrap(args, **kwargs):
             if args[0] == "/usr/bin/clang":
                 args[-1].write_bytes(b"fake library")
@@ -295,9 +316,13 @@ class Installer(unittest.TestCase):
                 with sdk.wrapper(self.game, source, False) as stage:
                     z.configure_wrapper(stage, self.game)
             self.assertFalse(app.exists())
+            self.assertFalse(shortcut.is_symlink())
             (self.vm / "ZERO Sievert.exe").touch()
             with sdk.wrapper(self.game, source, False) as stage:
                 z.configure_wrapper(stage, self.game)
+            self.assertTrue(shortcut.is_symlink())
+            self.assertTrue(shortcut.samefile(app))
+            inode = shortcut.lstat().st_ino
             info = app / "Contents/Info.plist"
             self.assertEqual(plistlib.loads(info.read_bytes())["Program Name and Path"],
                              "/ZERO Sievert/VM/ZERO Sievert.exe")
@@ -307,6 +332,7 @@ class Installer(unittest.TestCase):
             (self.vm / "data.win").write_bytes(data(b"original"))
             with sdk.wrapper(self.game, source, True) as existing:
                 z.configure_wrapper(existing, self.game)
+            self.assertEqual(shortcut.lstat().st_ino, inode)
             self.assertEqual(plistlib.loads(info.read_bytes())["Program Name and Path"],
                              "/ZERO Sievert/ZERO Sievert.exe")
             for folder in (self.game, self.vm):
@@ -317,9 +343,12 @@ class Installer(unittest.TestCase):
                 with sdk.wrapper(self.vm, source, True):
                     self.fail("accepted unrelated game")
 
+        shortcut.unlink()
         (self.game / "mods.json").write_text("invalid selection")
         result = self.cli("--sikarugir", "--wrapper-only", SIKARUGIR_APP=str(app))
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"Open {shortcut}", result.stdout)
+        self.assertTrue(shortcut.samefile(app))
         self.assertEqual((self.vm / "steam_api64.dll").read_text(), "untouched")
         self.assertEqual(slot.read_text(), "progress")
         (self.mod("Q", z.QUEST) / "init.script").write_text("let qle_context = QLE_GetContext()")

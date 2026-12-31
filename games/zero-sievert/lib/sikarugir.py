@@ -5,6 +5,7 @@ from pathlib import Path
 import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
 
 NAME = "ZERO Sievert (Sikarugir).app"
@@ -122,6 +123,18 @@ def create(app, game, source):
         print("Copied ZERO Sievert profile. Future saves are independent.")
 
 
+def applications_shortcut(target):
+    shortcut = Path(os.environ.get("SIKARUGIR_APPLICATIONS_DIR", "/Applications")) / NAME
+    try:
+        if shortcut.exists() and shortcut.samefile(target):
+            return shortcut
+        shortcut.symlink_to(target, target_is_directory=True)
+    except OSError as error:
+        print(f"Could not create {shortcut}: {error}", file=sys.stderr)
+        return target
+    return shortcut
+
+
 @contextmanager
 def wrapper(game, source, mods_only):
     target = Path(os.environ.get("SIKARUGIR_APP", Path.home() / "Applications/Sikarugir" / NAME)).absolute()
@@ -148,7 +161,7 @@ def wrapper(game, source, mods_only):
             yield app
         if new:
             app.rename(target)
-    print(f"Open {target}")
+    print(f"Open {applications_shortcut(target)}")
 
 
 @contextmanager
