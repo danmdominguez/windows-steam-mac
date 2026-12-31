@@ -14,13 +14,15 @@ For an existing playable installation, use Python 3 and Apple Command Line Tools
 ./games/zero-sievert/install.sh --sikarugir --wrapper-only
 ```
 
-For a full install, use Wine Stable for the Windows DLL utilities and ZS+ patcher. The installer skips MetalVulkan setup and uses Sikarugir for gameplay.
+For a full install, use Python 3, Apple Command Line Tools, Rosetta 2 on Apple Silicon, and `7z` or `7zz` to extract Goldberg on first use. You can skip `setup-mac.sh`. Sikarugir supplies the Wine engine for both setup and gameplay. No separate Wine Stable or MetalVulkan installation is required.
 
 ```bash
 ./games/zero-sievert/install.sh --sikarugir
 ```
 
-Open **ZERO Sievert (Sikarugir)** in Finder under `~/Applications/Sikarugir/`. The installer prints the app path. Set `SIKARUGIR_APP` to an absolute path ending in `.app` to use another location. Use the same setting on subsequent runs.
+When a Windows tool is needed, the installer makes a temporary copy of the wrapper, removes the game link and copied game profile, and runs the Goldberg interface generator or the Workshop-supplied ZS+ patcher there. The installer checks the tool exit code and output before using the result. The temporary copy is removed at the end of the install.
+
+Open **ZERO Sievert (Sikarugir)** in Finder under `~/Applications/Sikarugir/`. The installer prints the app path. Set `SIKARUGIR_APP` to an absolute path ending in `.app` to use another location. Use the same setting on subsequent runs. Keep the app on local storage. A sync provider can reapply Finder metadata during signing, which caused a signing failure when testing in a synced Documents folder.
 
 - The wrapper uses its own Wine engine and DXMT. The normal local mod selection and optional Steam download flags still apply.
 - The first install copies the ZERO Sievert profile from `WINEPREFIX` (default `~/.wine`) if present. Later installs reuse the wrapper and leave its saves in place. It must link to the same game directory.
@@ -55,7 +57,7 @@ The default cache is `$INSTALL_DIR/steamapps/workshop/content/1782120/`. Each it
 ./games/zero-sievert/install.sh --mods-only --source "/path/to/items" --mod 3472170388
 ```
 
-Use `--mods-only` to skip graphics and DLL setup. Ordinary mods can be installed this way without Wine. Applying [ZS+](https://steamcommunity.com/sharedfiles/filedetails/?id=3825131148) requires Wine and executes the Workshop-supplied tool and script. The installer only touches mod support files in the Wine profile for Questline Enabler and ZS+. It does not manage save slots.
+Use `--mods-only` to skip graphics and DLL setup. Ordinary mods can be installed this way without Wine. Applying [ZS+](https://steamcommunity.com/sharedfiles/filedetails/?id=3825131148) uses the selected Wine engine to execute the Workshop-supplied tool and script. The installer only touches mod support files in the Wine profile for Questline Enabler and ZS+. It does not manage save slots.
 
 ### Portable lists
 
@@ -145,7 +147,7 @@ ZS+ writes `zscoop_log.txt` in that folder. Goldberg stores its own Steam files 
 
 The Windows build loads `steam_api64.dll` and expects a Windows Steam client. Goldberg supplies that API locally. This setup uses Goldberg in place of Windows Steam.
 
-### Direct3D 11
+### Direct3D 11 with Wine Stable
 
 Wine's built-in Direct3D and Wine Stable's MoltenVK 1.4.1 cannot run this GameMaker build through DXVK. MetalVulkan's MoltenVK 1.4.3 reports `geometryShader=1`. Launch through `./games/zero-sievert/launch.sh` so Wine loads that MoltenVK. A successful launch log contains:
 
@@ -171,6 +173,8 @@ ZS+ needs the VM patch. The installer patches `VM/data.win` and leaves the main 
 
 | What you see | What to do |
 | --- | --- |
+| Audio goes silent after AirPods switch devices | Sikarugir 11.0 revision 2 can keep the game on the previous output. Save and quit, select the desired output in macOS, then reopen the game. Automatic switching during play is unreliable. |
+| Sikarugir setup waits for Wine | Finish other Wine sessions normally before installing. Check the ZS+ log printed by the installer if patching fails. |
 | SteamCMD asks for a password and the install hangs | Run the first login in Terminal.app, approve Steam Guard, then run the install script again |
 | `STEAM_USER` error | `export STEAM_USER=your_steam_account` in that terminal |
 | macOS blocks Wine | System Settings > Privacy & Security > Open Anyway for Wine Stable |

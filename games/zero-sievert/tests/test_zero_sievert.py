@@ -286,6 +286,7 @@ class Installer(unittest.TestCase):
         (support / "Engines").mkdir()
         (support / "Engines" / sdk.ENGINE).touch()
         with patch.dict(os.environ, HOME=str(home), SIKARUGIR_APP=str(app)), \
+             patch.object(subprocess, "check_output", return_value=""), \
              patch.object(subprocess, "run", side_effect=bootstrap):
             with self.assertRaisesRegex(ValueError, "Missing .*VM/ZERO"):
                 with sdk.wrapper(self.game, source, False) as stage:

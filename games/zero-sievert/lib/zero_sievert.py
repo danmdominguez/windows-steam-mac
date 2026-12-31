@@ -654,7 +654,7 @@ def run(args):
         if not args.download:
             raise ValueError(f"Missing local IDs {sorted(missing)} in {folder}. Use --source DIR or try --download.")
         download_items(game, missing, account=steam_user if args.auth else None)
-    if not args.mods_only and not os.environ.get("WINE"):
+    if not args.sikarugir and not args.mods_only and not os.environ.get("WINE"):
         raise ValueError("Wine is required for DLL setup. For a configured game use --sikarugir --wrapper-only.")
     runtime = sikarugir.wrapper(game, profile_dir(), args.mods_only) if args.sikarugir else nullcontext()
     with runtime as app:

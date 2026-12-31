@@ -1,6 +1,6 @@
 # Play Windows Steam Games on Mac
 
-Run Windows Steam games on Apple Silicon Macs with SteamCMD, Wine Stable, and Goldberg. This repo has the install and launch steps for:
+Run Windows Steam games on Apple Silicon Macs with Wine Stable or Sikarugir, Goldberg, and optional SteamCMD downloads. This repo has the install and launch steps for:
 
 - [Intravenous](games/intravenous/) (Love2D, OpenGL)
 - [Forestrike](games/forestrike/) (Unity, Direct3D 11, SteamStub)
@@ -11,7 +11,7 @@ Formerly `play-windows-steam-games-on-mac`.
 
 The scripts download the game files, install Goldberg, apply the game-specific Mac fixes, and launch the game.
 
-Tested on Apple Silicon with Wine Stable 11.0.
+Tested on Apple Silicon with Wine Stable 11.0. ZERO Sievert also supports Sikarugir 11.0 revision 2.
 
 ## What you need
 
@@ -21,7 +21,7 @@ Tested on Apple Silicon with Wine Stable 11.0.
 - A Steam account that owns the game for authenticated depot downloads
 - Terminal.app for the first SteamCMD login
 
-Soldat needs neither Steam nor Wine. ZERO Sievert can use existing Windows files with Wine and no SteamCMD.
+Soldat needs neither Steam nor Wine. For ZERO Sievert with existing Windows files and Sikarugir, skip the shared setup script and follow the [Sikarugir instructions](games/zero-sievert/#sikarugir-setup). Wine Stable, MetalVulkan and SteamCMD are optional for that setup.
 
 ## One-time setup
 
@@ -33,7 +33,7 @@ cd windows-steam-mac
 
 `setup-mac.sh` installs Rosetta if needed, installs p7zip and `innoextract`, installs Wine Stable 11.0 into `/Applications/Wine Stable.app`, and installs SteamCMD into `~/SteamCMD`. Setup details: [docs/setup.md](docs/setup.md).
 
-For authenticated downloads, set `export STEAM_USER=your_steam_account` in Terminal.app. For a local ZERO Sievert setup, use `SKIP_STEAMCMD=1 ./scripts/setup-mac.sh`.
+For authenticated downloads, set `export STEAM_USER=your_steam_account` in Terminal.app. For a local ZERO Sievert setup with Wine Stable, use `SKIP_STEAMCMD=1 ./scripts/setup-mac.sh`.
 
 If macOS blocks Wine the first time it starts, open System Settings > Privacy & Security and click Open Anyway for Wine Stable, then run `./scripts/setup-mac.sh` again.
 

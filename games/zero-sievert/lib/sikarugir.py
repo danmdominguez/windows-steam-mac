@@ -24,11 +24,26 @@ done
 
 def configure(app, program):
     info = app / "Contents/Info.plist"
-    data = plistlib.loads(info.read_bytes())
+    original = info.read_bytes()
+    data = plistlib.loads(original)
     if data.get("Program Name and Path") == program:
         return
     data["Program Name and Path"] = program
-    info.write_bytes(plistlib.dumps(data))
+    try:
+        info.write_bytes(plistlib.dumps(data))
+        sign(app)
+    except (OSError, subprocess.CalledProcessError):
+        info.write_bytes(original)
+        raise
+
+
+def sign(app):
+    # Finder adds this attribute to some app directories after they are opened.
+    for bundle in (app, app / "Contents/Configure.app"):
+        if bundle.is_dir() and not bundle.is_symlink():
+            attrs = subprocess.check_output(["xattr", bundle], text=True).splitlines()
+            if "com.apple.FinderInfo" in attrs:
+                subprocess.run(["xattr", "-d", "com.apple.FinderInfo", bundle], check=True)
     subprocess.run(["codesign", "--force", "--deep", "-s", "-", app], check=True)
 
 
@@ -76,7 +91,11 @@ def wrapper(game, source, mods_only):
     if new and mods_only:
         raise ValueError("Run --sikarugir without --mods-only to create the wrapper first.")
     target.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=target.parent) as temp:
+    # Stage outside file-provider folders when an atomic rename is possible.
+    staging = Path(tempfile.gettempdir()).resolve()
+    if staging.stat().st_dev != target.parent.stat().st_dev:
+        staging = target.parent
+    with tempfile.TemporaryDirectory(dir=staging) as temp:
         app = Path(temp) / target.name if new else target
         if new:
             create(app, game, source)
@@ -85,7 +104,26 @@ def wrapper(game, source, mods_only):
                 and (app / PREFIX / "user.reg").is_file() and os.access(wine, os.X_OK)
                 and (app / "Contents/MacOS/Sikarugir").is_file()):
             raise ValueError(f"Not a configured ZERO Sievert wrapper for {game}: {app}")
-        yield app
+        with setup_runtime(app):
+            yield app
         if new:
             app.rename(target)
     print(f"Open {target}")
+
+
+@contextmanager
+def setup_runtime(app):
+    with tempfile.TemporaryDirectory(prefix="zs-tools-") as temp:
+        # Both setup utilities already use WINE as their executable entry point.
+        tools = {"WINE": str(Path(__file__).with_name("sikarugir_tools.py")),
+                 "ZS_SOURCE_APP": str(app), "ZS_TOOLS_APP": str(Path(temp).resolve() / "Setup.app")}
+        previous = {k: os.environ.get(k) for k in tools}
+        os.environ.update(tools)
+        try:
+            yield app
+        finally:
+            for key, value in previous.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
