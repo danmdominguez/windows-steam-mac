@@ -63,7 +63,9 @@ Details: [games/forestrike/](games/forestrike/)
 
 ## ZERO Sievert
 
-Put the Windows files in `~/Games/ZERO Sievert` or export `INSTALL_DIR`. Run these from the repository root with Wine and MetalVulkan installed.
+Put the Windows files in `~/Games/ZERO Sievert` or export `INSTALL_DIR`. For a double-clickable app with its own saves, follow the [Sikarugir setup](games/zero-sievert/#sikarugir-setup) and run `./games/zero-sievert/install.sh --sikarugir`.
+
+For Wine Stable with MetalVulkan, run these commands from the repository root.
 
 ```bash
 ./games/zero-sievert/install.sh

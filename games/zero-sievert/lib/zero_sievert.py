@@ -10,6 +10,9 @@ import sys
 import tempfile
 import unicodedata
 import zipfile
+from contextlib import nullcontext
+
+import sikarugir
 
 APP = "1782120"
 PLUS = "3825131148"
@@ -380,8 +383,8 @@ def profile_dir():
     return save / "AppData/Local/ZERO_Sievert"
 
 
-def save_files(source):
-    save = profile_dir()
+def save_files(source, save=None):
+    save = save or profile_dir()
     save.mkdir(parents=True, exist_ok=True)
     installed = plain(save / "installed_mods.json")
     if not installed.exists():
@@ -418,7 +421,7 @@ def managed(state):
     return set(state.get("mods", {})) | ({PLUS} if state.get("patch") else set())
 
 
-def synchronize(game, state_file, state, ids, *, sync=False, folder=None):
+def synchronize(game, state_file, state, ids, *, sync=False, folder=None, save=None):
     check_layout(game)
     cache = cached_items(folder or content_dir(game))
     if ids is None:
@@ -451,7 +454,7 @@ def synchronize(game, state_file, state, ids, *, sync=False, folder=None):
                 link.rmdir()
             link.symlink_to("../Mods")
         if plus or QUEST in sources:
-            save_files(plus)
+            save_files(plus, save)
         updated = dict(mods=records, patch=patch)
         commit(state_file, updated, moves, installs, stage)
         print(f"Managed mods: {len(records)}. Workshop folders processed: {len(sources)}.")
@@ -520,6 +523,8 @@ def options():
     parser.add_argument("--mod", action="append", default=[], metavar="ID", help="Add a Workshop ID (repeatable)")
     parser.add_argument("--mods", type=Path, metavar="FILE", help="Read a portable JSON list")
     parser.add_argument("--source", type=Path, metavar="DIR", help="Parent directory of local ID folders")
+    parser.add_argument("--wrapper-only", action="store_true", help="Wrap an existing setup without changing game files (requires --sikarugir)")
+    parser.add_argument("--sikarugir", action="store_true", help="Create or reuse a Sikarugir app with its own saves")
     parser.add_argument("--mods-only", action="store_true", help="Skip Wine setup and DLL installation")
     parser.add_argument("--sync", action="store_true", help="Archive managed items absent from --mods FILE")
     parser.add_argument("--download", action="store_true", help="Fetch missing IDs with SteamCMD (anonymous by default)")
@@ -529,9 +534,11 @@ def options():
     args = parser.parse_args()
     standalone = any((args.list_mods, args.list_cached, args.export_mods, args.list_subscriptions,
                       args.import_subscriptions, args.download_depot))
-    if (standalone or args.vanilla) and any((args.mod, args.mods, args.mods_only, args.sync, args.download)):
+    if args.wrapper_only and (not args.sikarugir or args.source or args.vanilla):
+        parser.error("--wrapper-only requires --sikarugir without other setup options")
+    if (standalone or args.vanilla or args.wrapper_only) and any((args.mod, args.mods, args.mods_only, args.sync, args.download)):
         parser.error("Use a single action or supply mod installation options")
-    if standalone and (args.vanilla or (args.source and not args.list_cached)):
+    if standalone and (args.sikarugir or args.vanilla or (args.source and not args.list_cached)):
         parser.error("Unexpected options for this action")
     if args.sync and not args.mods:
         parser.error("--sync requires --mods FILE")
@@ -576,6 +583,14 @@ def inventory(game, state):
     active = game / "VM/data.win"
     if active.is_file() and patched(active):
         yield PLUS, "ZS+ (VM patch detected)"
+
+
+def configure_wrapper(app, game):
+    vm = game / "VM/data.win"
+    program = "VM/ZERO Sievert.exe" if vm.is_file() and patched(vm) else "ZERO Sievert.exe"
+    if not (game / program).is_file():
+        raise ValueError(f"Missing {game / program}")
+    sikarugir.configure(app, "/ZERO Sievert/" + program)
 
 
 def run(args):
@@ -625,6 +640,10 @@ def run(args):
             raise ValueError(f"Missing {game / file}. Supply Windows files via INSTALL_DIR or use --download-depot separately.")
     if not (game / "VM").is_dir():
         raise ValueError(f"Missing VM directory in {game}")
+    if args.wrapper_only:
+        with sikarugir.wrapper(game, profile_dir(), False) as app:
+            configure_wrapper(app, game)
+        return
     ids = {item_id(value) for value in args.mod}
     if args.mods:
         ids.update(read_selection(args.mods))
@@ -635,21 +654,32 @@ def run(args):
         if not args.download:
             raise ValueError(f"Missing local IDs {sorted(missing)} in {folder}. Use --source DIR or try --download.")
         download_items(game, missing, account=steam_user if args.auth else None)
-    if not args.mods_only:
-        if not os.environ.get("WINE"):
-            raise ValueError("Wine is required for game setup.")
+    if not args.mods_only and not os.environ.get("WINE"):
+        raise ValueError("Wine is required for DLL setup. For a configured game use --sikarugir --wrapper-only.")
+    runtime = sikarugir.wrapper(game, profile_dir(), args.mods_only) if args.sikarugir else nullcontext()
+    with runtime as app:
+        install(game, state_file, state, ids, folder, args, app)
+        if app:
+            configure_wrapper(app, game)
+    print("Installation finished. Launch and mod loading were not tested.")
+    if not args.sikarugir:
+        print(GAME_DIR / "launch.sh")
+
+
+def install(game, state_file, state, ids, folder, args, app):
+    if not args.mods_only and not args.sikarugir:
         if os.environ.get("INSTALL_METALVULKAN") == "1":
             subprocess.run([SCRIPTS / "install-metalvulkan.sh"], check=True)
         elif not (Path(os.environ["MVK"]).is_file() and
                   (Path(os.environ["WINEPREFIX"]) / "drive_c/windows/system32/d3d11.dll").is_file()):
             raise ValueError("Missing MoltenVK or D3D11. INSTALL_METALVULKAN=1 enables shared Wine changes.")
+    if not args.mods_only:
         for dll in ("steam_api64.dll", "VM/steam_api64.dll"):
             subprocess.run([SCRIPTS / "install-goldberg.sh", game, APP, dll], check=True)
     if not args.vanilla:
         state_file.parent.mkdir(exist_ok=True)
-        synchronize(game, state_file, state, ids, sync=args.sync, folder=folder)
-    print("Installation finished. Launch and mod loading were not tested.")
-    print(GAME_DIR / "launch.sh")
+        save = app / sikarugir.PROFILE if app else None
+        synchronize(game, state_file, state, ids, sync=args.sync, folder=folder, save=save)
 
 
 if __name__ == "__main__":

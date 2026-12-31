@@ -4,7 +4,30 @@ Install existing Windows game files and select Workshop mods by ID. Local setup 
 
 Use `install.sh` for all installation commands. It loads the shared shell helpers and runs `lib/zero_sievert.py`. Regression tests live in `tests/test_zero_sievert.py`.
 
-## Local setup
+## Sikarugir setup
+
+Put your Windows game files, including the VM folder, in `~/Games/ZERO Sievert` or set `INSTALL_DIR`. In Sikarugir Creator install template `1.0.31` and engine `WS12WineSikarugir11.0_2`. The installer uses these local versions. Quit games and other Wine sessions before setup. Sikarugir can wait on another running Wine server during prefix creation.
+
+For an existing playable installation, use Python 3 and Apple Command Line Tools to create or refresh just the launcher. This skips DLL setup, Workshop selection and patching.
+
+```bash
+./games/zero-sievert/install.sh --sikarugir --wrapper-only
+```
+
+For a full install, use Wine Stable for the Windows DLL utilities and ZS+ patcher. The installer skips MetalVulkan setup and uses Sikarugir for gameplay.
+
+```bash
+./games/zero-sievert/install.sh --sikarugir
+```
+
+Open **ZERO Sievert (Sikarugir)** in Finder under `~/Applications/Sikarugir/`. The installer prints the app path. Set `SIKARUGIR_APP` to an absolute path ending in `.app` to use another location. Use the same setting on subsequent runs.
+
+- The wrapper uses its own Wine engine and DXMT. The normal local mod selection and optional Steam download flags still apply.
+- The first install copies the ZERO Sievert profile from `WINEPREFIX` (default `~/.wine`) if present. Later installs reuse the wrapper and leave its saves in place. It must link to the same game directory.
+- Use `./games/zero-sievert/install.sh --sikarugir --mods-only --mod 3494318014` to install a cached mod into an existing setup. Include `--sikarugir` for profile assets and launcher selection when adding or removing ZS+.
+- The game files, VM patch and Mods directory are shared. Saves, enabled mods, load order and logs evolve independently. Back up `Contents/SharedSupport/prefix/drive_c/users/Sikarugir/AppData/Local/ZERO_Sievert/` inside the wrapper before replacing or deleting it.
+
+## Wine Stable setup
 
 Use Homebrew and Apple Command Line Tools with Python 3. Skip the setup step if you already have the dependencies. The shared setup script installs Wine and its prerequisites. It can skip SteamCMD entirely.
 
@@ -88,11 +111,17 @@ To request missing IDs anonymously, add `--download` to an explicit selection, f
 
 ## Launch
 
+### Sikarugir
+
+Double-click the installed app. The installer selects `VM/ZERO Sievert.exe` when the VM contains the ZS+ signature and the main executable otherwise. Its startup script recreates the Steam app ID files. The wrapper disables Wine GStreamer because video initialization stalled in a local test. Boot and menu videos may be unavailable.
+
+### Wine Stable
+
 ```bash
 ./games/zero-sievert/launch.sh
 ```
 
-Use that script every time. It points Wine at MetalVulkan's MoltenVK, then starts `ZERO Sievert.exe`. If ZS+ is installed, it starts `VM/ZERO Sievert.exe` instead.
+Use this script for the Wine Stable profile. It points Wine at MetalVulkan's MoltenVK, then starts `ZERO Sievert.exe`. If ZS+ is installed, it starts `VM/ZERO Sievert.exe` instead.
 
 Leave the terminal open while you play. Closing it stops the game.
 
@@ -102,7 +131,7 @@ In the Mods screen, turn on the mods you want. Installed local mods load from `M
 
 ## Saves and logs
 
-GameMaker saves and mod lists live in:
+Wine Stable stores GameMaker saves and mod lists in
 
 ```text
 ~/.wine/drive_c/users/$USER/AppData/Local/ZERO_Sievert/

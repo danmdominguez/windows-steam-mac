@@ -1,5 +1,6 @@
 import json
 import os
+import plistlib
 from pathlib import Path
 import shutil
 import subprocess
@@ -235,6 +236,93 @@ class Installer(unittest.TestCase):
         env.update(overrides)
         return subprocess.run([GAME_DIR / "install.sh", *args],
                               capture_output=True, text=True, env=env)
+
+    def test_sikarugir_preflight(self):
+        (self.game / "ZERO Sievert.exe").touch()
+        for folder in (self.game, self.vm):
+            (folder / "steam_api64.dll").touch()
+        app = self.game.parent / "Test.app"
+        def run(*args):
+            return self.cli("--sikarugir", *args, SIKARUGIR_APP=str(app))
+        self.assertIn("Unexpected options", run("--list-mods").stderr)
+        self.assertIn("requires --sikarugir", self.cli("--wrapper-only").stderr)
+        self.assertIn("single action", run("--wrapper-only", "--mod", "1").stderr)
+        self.assertIn("Sikarugir Creator", run().stderr)
+        self.assertIn("create the wrapper first", run("--mods-only").stderr)
+        self.assertFalse(app.exists())
+        app.symlink_to(self.game)
+        self.assertIn("Expected a Sikarugir", run().stderr)
+        app.unlink()
+        app.mkdir()
+        self.assertIn("Not a configured", run().stderr)
+
+    def test_sikarugir_profile_and_program(self):
+        home = self.game.parent
+        app = home / "Test.app"
+        (self.game / "ZERO Sievert.exe").touch()
+        (self.vm / "data.win").write_bytes(data(b"zsmp_game_signature"))
+        source = z.profile_dir()
+        source.mkdir(parents=True)
+        (source / "slot.dat").write_text("initial")
+        sdk = z.sikarugir
+        def bootstrap(args, **kwargs):
+            if args[0] == "tar":
+                wine = args[-1] / "wswine.bundle/bin/wine"
+                wine.parent.mkdir(parents=True)
+                shutil.copy2(self.wine, wine)
+            elif args[-1] == "WSS-wineprefixcreate":
+                root = args[0].parents[2]
+                (root / sdk.PROFILE).parent.mkdir(parents=True)
+                (root / sdk.PREFIX / "user.reg").touch()
+            elif args[0] != "codesign":
+                self.fail(str(args))
+        support = home / "Library/Application Support/Sikarugir"
+        contents = support / "Template" / sdk.TEMPLATE / "Contents"
+        (contents / "SharedSupport").mkdir(parents=True)
+        (contents / "Resources/Scripts").mkdir(parents=True)
+        (contents / "MacOS").mkdir()
+        (contents / "MacOS/Sikarugir").touch()
+        (contents / "Info.plist").write_bytes(plistlib.dumps({}))
+        (support / "Engines").mkdir()
+        (support / "Engines" / sdk.ENGINE).touch()
+        with patch.dict(os.environ, HOME=str(home), SIKARUGIR_APP=str(app)), \
+             patch.object(subprocess, "run", side_effect=bootstrap):
+            with self.assertRaisesRegex(ValueError, "Missing .*VM/ZERO"):
+                with sdk.wrapper(self.game, source, False) as stage:
+                    z.configure_wrapper(stage, self.game)
+            self.assertFalse(app.exists())
+            (self.vm / "ZERO Sievert.exe").touch()
+            with sdk.wrapper(self.game, source, False) as stage:
+                z.configure_wrapper(stage, self.game)
+            info = app / "Contents/Info.plist"
+            self.assertEqual(plistlib.loads(info.read_bytes())["Program Name and Path"],
+                             "/ZERO Sievert/VM/ZERO Sievert.exe")
+            slot = app / sdk.PROFILE / "slot.dat"
+            self.assertEqual(slot.read_text(), "initial")
+            slot.write_text("progress")
+            (self.vm / "data.win").write_bytes(data(b"original"))
+            with sdk.wrapper(self.game, source, True) as existing:
+                z.configure_wrapper(existing, self.game)
+            self.assertEqual(plistlib.loads(info.read_bytes())["Program Name and Path"],
+                             "/ZERO Sievert/ZERO Sievert.exe")
+            for folder in (self.game, self.vm):
+                (folder / "steam_api64.dll").write_text("untouched")
+            self.assertEqual(slot.read_text(), "progress")
+            self.assertEqual((source / "slot.dat").read_text(), "initial")
+            with self.assertRaisesRegex(ValueError, "Not a configured"):
+                with sdk.wrapper(self.vm, source, True):
+                    self.fail("accepted unrelated game")
+
+        (self.game / "mods.json").write_text("invalid selection")
+        result = self.cli("--sikarugir", "--wrapper-only", SIKARUGIR_APP=str(app))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.vm / "steam_api64.dll").read_text(), "untouched")
+        self.assertEqual(slot.read_text(), "progress")
+        (self.mod("Q", z.QUEST) / "init.script").write_text("let qle_context = QLE_GetContext()")
+        result = self.cli("--sikarugir", "--mods-only", "--mod", z.QUEST, SIKARUGIR_APP=str(app))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((slot.parent / "installed_mods.json").is_file())
+        self.assertFalse((source / "installed_mods.json").exists())
 
     def test_local_cli(self):
         (self.game / "ZERO Sievert.exe").touch()
