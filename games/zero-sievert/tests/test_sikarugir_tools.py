@@ -22,6 +22,10 @@ class SetupTools(unittest.TestCase):
         os.chdir(self.root)
         self.drive = self.root / tools.PREFIX / "drive_c"
         self.drive.mkdir(parents=True)
+        (self.root / "Contents/Frameworks").mkdir()
+        mode = patch.dict(os.environ, SIKARUGIR_AUDIO="follow")
+        mode.start()
+        self.addCleanup(mode.stop)
         self.args = ["generate_interfaces_x64.exe", "steam_api64.dll"]
         for path in self.args:
             Path(path).write_bytes(b"fixture")
@@ -54,11 +58,52 @@ class SetupTools(unittest.TestCase):
         info = self.root / "Contents/Info.plist"
         original = plistlib.dumps({"Program Name and Path": "/old.exe"}, fmt=plistlib.FMT_BINARY)
         info.write_bytes(original)
+        library = self.root / "Contents/Frameworks" / sikarugir.AUDIO_LIBRARY
         failure = subprocess.CalledProcessError(1, ["codesign"])
-        with patch.object(subprocess, "check_output", return_value=""), \
-             patch.object(subprocess, "run", side_effect=failure), self.assertRaises(subprocess.CalledProcessError):
+        def build(source, destination):
+            destination.write_bytes(b"new")
+        with patch.object(sikarugir, "build_audio", side_effect=build), \
+             patch.object(sikarugir, "sign", side_effect=failure):
+            for existing in (False, True):
+                if existing:
+                    library.write_bytes(b"previous")
+                with self.assertRaises(subprocess.CalledProcessError):
+                    sikarugir.configure(self.root, "/new.exe")
+                self.assertEqual(info.read_bytes(), original)
+                self.assertEqual(library.exists(), existing)
+                if existing:
+                    self.assertEqual(library.read_bytes(), b"previous")
+        with patch.object(sikarugir, "build_audio", side_effect=failure), self.assertRaises(subprocess.CalledProcessError):
             sikarugir.configure(self.root, "/new.exe")
         self.assertEqual(info.read_bytes(), original)
+        self.assertEqual(library.read_bytes(), b"previous")
+
+    def test_audio_upgrade_repeat_and_opt_out(self):
+        info = self.root / "Contents/Info.plist"
+        game = "/game.exe"
+        settings = {"Program Name and Path": game, "CLI Custom Commands": "export EXAMPLE=123"}
+        info.write_bytes(plistlib.dumps(settings))
+        library = self.root / "Contents/Frameworks" / sikarugir.AUDIO_LIBRARY
+        def build(source, destination):
+            destination.write_bytes(b"example")
+        with patch.object(sikarugir, "build_audio", side_effect=build) as compiler, \
+             patch.object(sikarugir, "sign") as sign:
+            sikarugir.configure(self.root, game)
+            sikarugir.configure(self.root, game)
+            self.assertEqual(compiler.call_count, 1)
+            self.assertEqual(sign.call_count, 1)
+            commands = plistlib.loads(info.read_bytes())["CLI Custom Commands"]
+            self.assertEqual(commands.splitlines(), ["export EXAMPLE=123", sikarugir.AUDIO_COMMAND])
+            self.assertTrue(library.exists())
+            os.environ["SIKARUGIR_AUDIO"] = "invalid"
+            with self.assertRaisesRegex(ValueError, "follow or stock"):
+                sikarugir.configure(self.root, game)
+            os.environ["SIKARUGIR_AUDIO"] = "stock"
+            sikarugir.configure(self.root, game)
+            del os.environ["SIKARUGIR_AUDIO"]
+            sikarugir.configure(self.root, game)
+            self.assertFalse(library.exists())
+            self.assertEqual(plistlib.loads(info.read_bytes())["CLI Custom Commands"], "export EXAMPLE=123")
 
     def test_setup_runtime_restores_environment_on_failure(self):
         with patch.dict(os.environ, WINE="/unavailable"):

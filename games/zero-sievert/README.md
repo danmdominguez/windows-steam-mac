@@ -29,6 +29,36 @@ Open **ZERO Sievert (Sikarugir)** in Finder under `~/Applications/Sikarugir/`. T
 - Use `./games/zero-sievert/install.sh --sikarugir --mods-only --mod 3494318014` to install a cached mod into an existing setup. Include `--sikarugir` for profile assets and launcher selection when adding or removing ZS+.
 - The game files, VM patch and Mods directory are shared. Saves, enabled mods, load order and logs evolve independently. Back up `Contents/SharedSupport/prefix/drive_c/users/Sikarugir/AppData/Local/ZERO_Sievert/` inside the wrapper before replacing or deleting it.
 
+### Follow the Mac audio output
+
+Sikarugir installs default to `follow` audio mode. To upgrade an existing app, quit ZERO Sievert and run `./games/zero-sievert/install.sh --sikarugir --wrapper-only`. Reopen the app from Finder. Changing the Mac’s default playback device should now move game audio with it. No virtual audio device, extra service or change to system audio settings is required.
+
+The installer uses Apple Clang to build `lib/follow_output.c` for the x86-64 Wine runtime and signs the app with `Contents/Frameworks/ZSFollowOutput.dylib` inside. A wrapper-local `DYLD_INSERT_LIBRARIES` setting loads it when Wine starts. For Wine Core Audio playback, the library uses Apple's DefaultOutput audio unit. Capture keeps Wine's HALOutput unit and its selected input device. The installed Wine driver stays intact. This was tested with engine `WS12WineSikarugir11.0_2`. Other engines may configure input and output differently.
+
+To return to the engine’s original audio behavior, quit the game and run:
+
+```bash
+SIKARUGIR_AUDIO=stock ./games/zero-sievert/install.sh --sikarugir --wrapper-only
+```
+
+Use `SIKARUGIR_AUDIO=follow` with the same command to re-enable the fix. The wrapper remembers the selected mode across installer runs. The installer preserves other Unix commands, including the video workaround. If you rebuild the app in Creator, rerun the wrapper-only command.
+
+#### Optional audio routing test
+
+The silent probe uses the same Core Audio property sequence as Wine 11. It does not record audio or change any device settings. With the game closed, run these commands from the repository root. Change the default output in Control Center during each eight-second run, then switch back. Adjust the app path for a custom install.
+
+```bash
+probe_dir="$(mktemp -d)"
+app="$HOME/Applications/Sikarugir/ZERO Sievert (Sikarugir).app"
+clang -arch x86_64 -O2 -framework AudioToolbox -framework CoreAudio \
+  games/zero-sievert/tests/audio_probe.c -o "$probe_dir/winecoreaudio.so"
+"$probe_dir/winecoreaudio.so"
+DYLD_INSERT_LIBRARIES="$app/Contents/Frameworks/ZSFollowOutput.dylib" \
+  "$probe_dir/winecoreaudio.so"
+```
+
+The executable name lets the probe exercise the same caller check as the real driver. In the second run, `playback` should follow `system` after each change, callbacks should continue, and `capture` should match the selected input at startup. This checks Core Audio routing. A Bluetooth disconnect and reconnect during gameplay is a separate test.
+
 ## Wine Stable setup
 
 Use Homebrew and Apple Command Line Tools with Python 3. Skip the setup step if you already have the dependencies. The shared setup script installs Wine and its prerequisites. It can skip SteamCMD entirely.
@@ -173,7 +203,7 @@ ZS+ needs the VM patch. The installer patches `VM/data.win` and leaves the main 
 
 | What you see | What to do |
 | --- | --- |
-| Audio goes silent after AirPods switch devices | Sikarugir 11.0 revision 2 can keep the game on the previous output. Save and quit, select the desired output in macOS, then reopen the game. Automatic switching during play is unreliable. |
+| Audio goes silent after AirPods switch devices | Confirm the AirPods are selected in Control Center. For an older Sikarugir wrapper, [enable follow mode](#follow-the-mac-audio-output). If playback stays silent, save and reopen the game with the desired output connected. |
 | Sikarugir setup waits for Wine | Finish other Wine sessions normally before installing. Check the ZS+ log printed by the installer if patching fails. |
 | SteamCMD asks for a password and the install hangs | Run the first login in Terminal.app, approve Steam Guard, then run the install script again |
 | `STEAM_USER` error | `export STEAM_USER=your_steam_account` in that terminal |

@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+import hashlib
 import os
 from pathlib import Path
 import plistlib
@@ -22,19 +23,58 @@ done
 '''
 
 
+AUDIO_LIBRARY = "ZSFollowOutput.dylib"
+AUDIO_COMMAND = ('export DYLD_INSERT_LIBRARIES="$WINEPREFIX/../../Frameworks/'
+                 + AUDIO_LIBRARY + '${DYLD_INSERT_LIBRARIES:+:$DYLD_INSERT_LIBRARIES}"')
+
+
+def build_audio(source, output):
+    subprocess.run(["/usr/bin/clang", "-arch", "x86_64", "-O2", "-dynamiclib",
+                    "-install_name", "@rpath/" + AUDIO_LIBRARY, "-framework", "AudioToolbox",
+                    "-framework", "AudioUnit", source, "-o", output], check=True)
+
+
 def configure(app, program):
-    info = app / "Contents/Info.plist"
+    contents = app / "Contents"
+    info = contents / "Info.plist"
     original = info.read_bytes()
     data = plistlib.loads(original)
-    if data.get("Program Name and Path") == program:
-        return
+    mode = os.environ.get("SIKARUGIR_AUDIO", data.get("ZSAudioMode", "follow"))
+    if mode not in ("follow", "stock"):
+        raise ValueError("SIKARUGIR_AUDIO must be follow or stock")
+    library = contents / "Frameworks" / AUDIO_LIBRARY
+    source = Path(__file__).with_name("follow_output.c")
+    commands = data.get("CLI Custom Commands", "").splitlines()
+    commands = [line for line in commands if line != AUDIO_COMMAND]
     data["Program Name and Path"] = program
-    try:
-        info.write_bytes(plistlib.dumps(data))
-        sign(app)
-    except (OSError, subprocess.CalledProcessError):
-        info.write_bytes(original)
-        raise
+    data["ZSAudioMode"] = mode
+    if mode == "follow":
+        commands.append(AUDIO_COMMAND)
+        data["ZSAudioSource"] = hashlib.sha256(source.read_bytes()).hexdigest()
+    else:
+        data.pop("ZSAudioSource", None)
+    data["CLI Custom Commands"] = "\n".join(commands)
+    if data == plistlib.loads(original) and library.is_file() == (mode == "follow"):
+        return
+    with tempfile.TemporaryDirectory(dir=app.parent) as tmp:
+        built = Path(tmp) / AUDIO_LIBRARY
+        previous = Path(tmp) / "previous.dylib"
+        if mode == "follow":
+            build_audio(source, built)
+        if library.exists():
+            library.rename(previous)
+        try:
+            if mode == "follow":
+                built.rename(library)
+            info.write_bytes(plistlib.dumps(data))
+            sign(app)
+        except (OSError, subprocess.CalledProcessError):
+            info.write_bytes(original)
+            if previous.exists():
+                previous.replace(library)
+            elif library.is_file():
+                library.unlink()
+            raise
 
 
 def sign(app):

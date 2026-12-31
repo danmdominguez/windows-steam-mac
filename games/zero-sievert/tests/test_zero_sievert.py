@@ -266,7 +266,9 @@ class Installer(unittest.TestCase):
         (source / "slot.dat").write_text("initial")
         sdk = z.sikarugir
         def bootstrap(args, **kwargs):
-            if args[0] == "tar":
+            if args[0] == "/usr/bin/clang":
+                args[-1].write_bytes(b"fake library")
+            elif args[0] == "tar":
                 wine = args[-1] / "wswine.bundle/bin/wine"
                 wine.parent.mkdir(parents=True)
                 shutil.copy2(self.wine, wine)
@@ -279,6 +281,7 @@ class Installer(unittest.TestCase):
         support = home / "Library/Application Support/Sikarugir"
         contents = support / "Template" / sdk.TEMPLATE / "Contents"
         (contents / "SharedSupport").mkdir(parents=True)
+        (contents / "Frameworks").mkdir()
         (contents / "Resources/Scripts").mkdir(parents=True)
         (contents / "MacOS").mkdir()
         (contents / "MacOS/Sikarugir").touch()

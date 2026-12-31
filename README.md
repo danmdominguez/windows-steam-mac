@@ -65,6 +65,8 @@ Details: [games/forestrike/](games/forestrike/)
 
 Put the Windows files in `~/Games/ZERO Sievert` or export `INSTALL_DIR`. For a double-clickable app with its own saves, follow the [Sikarugir setup](games/zero-sievert/#sikarugir-setup) and run `./games/zero-sievert/install.sh --sikarugir`.
 
+The Sikarugir wrapper follows the Mac’s default playback device. To upgrade an existing app, quit the game and run `./games/zero-sievert/install.sh --sikarugir --wrapper-only`. See [audio routing and rollback](games/zero-sievert/#follow-the-mac-audio-output).
+
 For Wine Stable with MetalVulkan, run these commands from the repository root.
 
 ```bash
