@@ -4,6 +4,9 @@ import json
 import os
 from pathlib import Path
 import re
+import select
+import signal
+import termios
 import subprocess
 import sys
 import tempfile
@@ -42,29 +45,108 @@ def client():
         USER=os.environ.get("USER", ""), TERM=os.environ.get("TERM", "xterm-256color"))
 
 
+def require_active(profile):
+    if os.getppid() == 1 or not active(profile):
+        raise ValueError("Install canceled. Retry when ready.")
+
+
+def run_client(args, env, check, interactive=False):
+    check()
+    options = {} if interactive else dict(stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                           stderr=subprocess.STDOUT)
+    deadline = time.monotonic() + 360
+    # Keep the script and its SteamCMD child in a private process group.
+    with subprocess.Popen(args, cwd=args[0].parent, env=env, start_new_session=True, **options) as proc:
+        try:
+            while True:
+                check()
+                if time.monotonic() >= deadline:
+                    raise subprocess.TimeoutExpired(args, 360)
+                try:
+                    output, _ = proc.communicate(timeout=0.25)
+                    return subprocess.CompletedProcess(args, proc.returncode, output)
+                except subprocess.TimeoutExpired:
+                    continue
+        finally:
+            if proc.returncode is None:
+                try:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                    time.sleep(0.25)
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+
+def account_name(check):
+    print("Steam account name: ", end="", flush=True)
+    while True:
+        check()
+        if select.select([sys.stdin], [], [], 0.25)[0]:
+            return sys.stdin.readline().strip()
+
+
 def login():
-    binary, env = client()
-    print("ZERO Sievert Workshop only. Enter your password and Steam Guard directly in SteamCMD.")
-    name = input("Steam account name: ").strip()
-    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_-]*", name) or name.lower() == "anonymous":
-        raise ValueError("Invalid account name.")
-    subprocess.run([binary, "+login", name, "+quit"], cwd=binary.parent, env=env, check=True)
-    write(SESSION / "account", name)
-    print("Return to ZERO Sievert. The installer will check Steam access.")
+    pending = SESSION / "pending"
+    attempt = z.plain(SESSION / z.plain(pending).read_text())
+    if attempt.parent != SESSION or not attempt.name.startswith("login-") or not attempt.is_dir():
+        raise ValueError(SIGNIN)
+
+    def check():
+        if not attempt.is_dir():
+            raise ValueError("Sign-in canceled.")
+
+    result = attempt / "result"
+    try:
+        binary, env = client()
+        print("ZERO Sievert Workshop only. Enter your password and Steam Guard directly in SteamCMD.")
+        name = account_name(check)
+        if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_-]*", name) or name.lower() == "anonymous":
+            raise ValueError("Invalid account name.")
+        settings = termios.tcgetattr(0) if os.isatty(0) else None
+        try:
+            run_client([binary, "+login", name, "+quit"], env, check, interactive=True).check_returncode()
+        finally:
+            if settings is not None:
+                termios.tcsetattr(0, termios.TCSANOW, settings)
+        check()
+        write(result, name)
+        print("Return to ZERO Sievert. The installer will check Steam access.")
+    finally:
+        if attempt.exists() and not result.exists():
+            write(result, "")
 
 
-def download(game, item, notify):
+def sign_in(profile):
+    pending = SESSION / "pending"
+    with tempfile.TemporaryDirectory(dir=SESSION, prefix="login-") as tmp:
+        attempt = Path(tmp)
+        result = attempt / "result"
+        write(pending, attempt.name)
+        try:
+            subprocess.run(["/usr/bin/open", "-a", "Terminal", HERE / "Workshop Login.command"],
+                           check=True, timeout=5)
+            deadline = time.monotonic() + 180
+            while time.monotonic() < deadline:
+                require_active(profile)
+                if result.is_file():
+                    name = z.plain(result).read_text()
+                    if not name:
+                        break
+                    write(SESSION / "account", name)
+                    return
+                time.sleep(0.25)
+            raise ValueError(SIGNIN)
+        finally:
+            pending.unlink(missing_ok=True)
+
+
+def download(game, profile, item, notify):
     binary, env = client()
+    require_active(profile)
     account = SESSION / "account"
     if not account.exists():
         notify("Sign in to SteamCMD in Terminal.")
-        subprocess.run(["/usr/bin/open", "-a", "Terminal", HERE / "Workshop Login.command"], check=True)
-        for _ in range(360):
-            if account.exists():
-                break
-            time.sleep(0.5)
-        else:
-            raise ValueError(SIGNIN)
+        sign_in(profile)
     name = z.plain(account).read_text()
     if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_-]*", name):
         raise ValueError(SIGNIN)
@@ -75,8 +157,8 @@ def download(game, item, notify):
         args = [binary, "+@sSteamCmdForcePlatformType", "windows", "+force_install_dir", tmp,
                 "+login", name, "+workshop_download_item", z.APP, item, "validate", "+quit"]
         try:
-            result = subprocess.run(args, cwd=binary.parent, env=env, stdin=subprocess.DEVNULL,
-                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=360)
+            result = run_client(args, env, lambda: require_active(profile))
+            require_active(profile)
         except subprocess.TimeoutExpired:
             account.unlink(missing_ok=True)
             raise ValueError(SIGNIN)
@@ -101,7 +183,8 @@ def install(game, profile, item, notify):
         raise ValueError("Update ZS+ with the game closed.")
     z.check_layout(game)
     if item not in z.cached_items(z.content_dir(game)):
-        download(game, item, notify)
+        download(game, profile, item, notify)
+    require_active(profile)
     notify("Installing...")
     state_file = z.plain(game / ".zero-sievert/state.json")
     state = json.loads(state_file.read_text())
@@ -125,7 +208,7 @@ def serve(app):
     game = (app / sikarugir.LINK).resolve(strict=True)
     request = profile / "zs_request.json"
     status = profile / "zs_status.json"
-    while active(profile):
+    while os.getppid() != 1 and active(profile):
         time.sleep(0.2)
         if not request.is_file() or request.is_symlink() or time.time() - request.stat().st_mtime > 12:
             continue
@@ -154,7 +237,11 @@ if __name__ == "__main__":
     os.umask(0o077)
     SESSION.mkdir(parents=True, exist_ok=True, mode=0o700)
     if sys.argv[1:] == ["login"]:
-        login()
+        signal.signal(signal.SIGHUP, signal.default_int_handler)
+        try:
+            login()
+        except (KeyboardInterrupt, ValueError, OSError, subprocess.SubprocessError) as err:
+            sys.exit(str(err) if isinstance(err, ValueError) else "Sign-in ended.")
     else:
         with (SESSION / "worker.lock").open("a") as lock:
             try:

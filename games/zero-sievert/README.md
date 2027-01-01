@@ -93,11 +93,13 @@ This uses the UndertaleModCli archive in the locally cached ZS+ Workshop item `3
 3. On the first download, Terminal opens for a separate Workshop sign-in. Enter your Steam account name, then enter your password and approve Steam Guard directly with SteamCMD if prompted. Return to the Mods screen and wait for the download. If the session expires, click **Retry** to sign in again.
 4. Click **Load mods**, then check **Installed** and turn the mod on if needed. You can stay in the game. Install one mod at a time. Quit before updating existing mods or replacing ZS+.
 
-The Sikarugir wrapper starts the helper when you open **Mods**. It exits a few seconds after you leave the menu, allowing an active install to finish. The helper requires the patched wrapper even if another launcher shares the same VM.
+The Sikarugir wrapper starts the helper when you open **Mods**. Stay on that screen while signing in or downloading. Leaving **Mods** for about three seconds or quitting the game cancels a pending sign-in or download and stops the helper. If the final local file installation has already started, it finishes before the helper exits. A completed Terminal window may stay visible depending on your Terminal settings.
+
+To try again, reopen **Mods**, find the item and select **Retry** or **Install**. Canceled downloads discard partial files and keep an existing Workshop login. Launch through the patched Sikarugir wrapper even if another launcher shares the same VM.
 
 For downloads, install macOS SteamCMD in `~/SteamCMD` or set `STEAMCMD` to the full path of `steamcmd.sh` when applying the patch. The account must have access to the item. Browsing and installing cached items require neither SteamCMD nor a login.
 
-The helper keeps its own SteamCMD files and account name under `~/Library/Application Support/windows-steam-mac/Workshop/1782120/`. It ignores `STEAM_USER` and starts with a separate home directory from the game downloader. SteamCMD manages its own saved session. Keep this folder private. To switch accounts, quit the game, wait for any download to finish, and move that folder aside in Finder. The next uncached download prompts for a new sign-in.
+The helper keeps its own SteamCMD files and account name under `~/Library/Application Support/windows-steam-mac/Workshop/1782120/`. It ignores `STEAM_USER` and starts with a separate home directory from the game downloader. SteamCMD manages its own saved session. Keep this folder private. To switch accounts, quit the game, let the helper close, and move that folder aside in Finder. The next uncached download prompts for a new sign-in.
 
 Discover reads the public [Workshop](https://steamcommunity.com/app/1782120/workshop/) page data, including short descriptions and ratings. It uses the game’s HTTP events and preview cache. Steam can change its web format. Dev Picks uses the public file details endpoint. This feature does not enable Steam Cloud, account subscriptions or the Steam overlay.
 
