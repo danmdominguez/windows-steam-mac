@@ -180,3 +180,60 @@ def setup_runtime(app):
                     os.environ.pop(key, None)
                 else:
                     os.environ[key] = value
+
+
+WORKSHOP_COMMAND = ('export DYLD_INSERT_LIBRARIES="$WINEPREFIX/../../Frameworks/'
+                    'ZSWorkshop.dylib${DYLD_INSERT_LIBRARIES:+:$DYLD_INSERT_LIBRARIES}"')
+
+
+@contextmanager
+def workshop_support(app, remove):
+    contents = app / "Contents"
+    library = contents / "Frameworks/ZSWorkshop.dylib"
+    worker = contents / "Resources/Workshop"
+    info = contents / "Info.plist"
+    original = info.read_bytes()
+    data = plistlib.loads(original)
+    commands = data.get("CLI Custom Commands", "").splitlines()
+    if WORKSHOP_COMMAND not in commands and (worker.exists() or library.exists()):
+        raise ValueError("Unmanaged Workshop support files in wrapper.")
+    if worker.is_symlink() or library.is_symlink():
+        raise ValueError("Unexpected Workshop support symlink.")
+    commands = [line for line in commands if line != WORKSHOP_COMMAND]
+    with tempfile.TemporaryDirectory(dir=app.parent) as tmp:
+        folder = Path(tmp)
+        if not remove:
+            commands.append(WORKSHOP_COMMAND)
+            source = Path(__file__).parent
+            subprocess.run(["/usr/bin/clang", "-arch", "x86_64", "-dynamiclib", "-O2",
+                            "-install_name", "@rpath/" + library.name,
+                            source / "workshop_start.c", "-o", folder / library.name], check=True)
+            scripts = folder / worker.name
+            scripts.mkdir()
+            for name in ("worker.py", "Workshop Login.command", "sikarugir.py", "zero_sievert.py"):
+                shutil.copy2(source / name, scripts / name)
+            if os.environ.get("STEAMCMD"):
+                (scripts / "steamcmd-path").write_text(str(Path(os.environ["STEAMCMD"]).resolve()))
+        data["CLI Custom Commands"] = "\n".join(commands)
+        saved = []
+        added = []
+        try:
+            for dest in (library, worker):
+                if dest.exists():
+                    old = folder / ("old-" + dest.name)
+                    dest.rename(old)
+                    saved.append((old, dest))
+                if not remove:
+                    (folder / dest.name).rename(dest)
+                    added.append(dest)
+            info.write_bytes(plistlib.dumps(data))
+            sign(app)
+            yield
+        except BaseException:
+            for dest in added:
+                dest.rename(folder / dest.name)
+            for old, dest in saved:
+                old.rename(dest)
+            info.write_bytes(original)
+            sign(app)
+            raise

@@ -35,14 +35,14 @@ Edit("var _a = http_get_file", "directory_create(game_save_id + \"ws_cache\");\n
 Edit("if (_a > 0)\n    {\n        variable_struct_set(_ws.preview_req", "if (_a >= 0)\n    {\n        variable_struct_set(_ws.preview_req");
 Edit("if (!is_numeric(arg0.preview) || arg0.preview == 0)", "if (!is_string(arg0.preview) || arg0.preview == \"\")");
 Edit("return language_get_string(\"ui.ws_btn_subscribe\");",
-     "return zs_queued(_it.key) ? \"Unqueue\" : \"Queue install\";");
+     "return zs_install_label(_it);");
 Edit("var _labels = [language_get_string(\"ui.ws_btn_subscribing\")",
-     "var _labels = [\"Queue install\", language_get_string(\"ui.ws_btn_subscribing\")");
+     "var _labels = [\"Downloading\", language_get_string(\"ui.ws_btn_subscribing\")");
 Edit("switch (menu_ws_local(_it))\n    {\n        case \"subscribing\":\n            return language_get_string(\"ui.ws_note_sub_asking\");",
-     "if (zs_queued(_it.key)) return \"Queued. Quit and run Install Queued Mods.\";\n    switch (menu_ws_local(_it))\n    {\n        case \"subscribing\":\n            return language_get_string(\"ui.ws_note_sub_asking\");");
+     "var _notice = zs_install_note(_it); if (_notice != \"\") return _notice;\n    switch (menu_ws_local(_it))\n    {\n        case \"subscribing\":\n            return language_get_string(\"ui.ws_note_sub_asking\");");
 var subscribe = Regex.Match(source, @"(?ms)^    var _a = steam_ugc_subscribe_item.*?^    return ""subscribe"";");
 if (!subscribe.Success) throw new ScriptException("Missing Workshop subscribe action");
-Edit(subscribe.Value, "    zs_queue_toggle(_it.key);\n    return \"\";");
+Edit(subscribe.Value, "    zs_install_start(_it.key);\n    return \"\";");
 Edit("var _votes = arg0.up + arg0.down;\n    if (_votes < 5)\n    {\n        return -1;",
      "if (variable_struct_exists(arg0, \"stars\")) return arg0.stars;\n    var _votes = arg0.up + arg0.down;\n    if (_votes < 5)\n    {\n        return -1;");
 Edit("var _votes = arg0.up + arg0.down;\n    if (_votes < 5)\n    {\n        return language_get_string",
@@ -50,6 +50,15 @@ Edit("var _votes = arg0.up + arg0.down;\n    if (_votes < 5)\n    {\n        ret
 Edit("if (!platform_ugc_available())\n    {\n        return false;\n    }\n    var _st = menu_ws_local(_it);", "var _st = menu_ws_local(_it);");
 Edit("@@array_get@@(string_split(_tag_text, \",\", true), 0)", "array_first(string_split(_tag_text, \",\", true))");
 source = source.Replace("@@array_get@@(_keys, _i)", "_keys[_i]");
+Edit("var _st = menu_ws_local(_it);\n    return _st == \"\" ||",
+     "var _st = menu_ws_local(_it);\n    return (_st == \"\" && zs_install_allowed(_it)) ||");
+Edit("if (variable_struct_exists(_ws.subs, arg0.key))",
+     "if (zs_install_ready(arg0.key)) return \"ready\";\n    if (variable_struct_exists(_ws.subs, arg0.key))");
+string mods = "gml_GlobalScript_menu_mods";
+string step = "function menu_mods_leave_step()\n{";
+var page = GetDecompiledText(Data.Code.ByName(mods), context).Replace("\r", "");
+if (!page.Contains(step)) throw new ScriptException("Missing Mods page step");
+group.QueueReplace(mods, page.Replace(step, step + "\n    zs_install_tick();"));
 var dir = Path.GetDirectoryName(ScriptPath);
 group.QueueReplace(extension, File.ReadAllText(Path.Combine(dir, "discover.gml")));
 group.QueueReplace(menu, source);

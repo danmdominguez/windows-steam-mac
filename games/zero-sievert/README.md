@@ -89,9 +89,15 @@ For a configured Sikarugir wrapper running ZS+, quit ZERO Sievert and run this o
 This uses the UndertaleModCli archive in the locally cached ZS+ Workshop item `3825131148/Windows/`. Keep that item in the [default cache](#choose-mods-by-workshop-id). The installer patches the existing `VM/data.win`, including installations where ZS+ predates the installer. All launchers sharing that VM see the change. The regular game executable stays unchanged.
 
 1. Open **ZERO Sievert (Sikarugir)** in Applications. Use **Mods → Discover** to browse, search, sort and filter by category. **Dev Picks** looks up the IDs selected by the game developers. Browsing uses public Steam pages and requires no sign-in.
-2. Select **Queue install** on an uninstalled item. Use **Unqueue** to remove it. Selections persist in `discover_queue.json` in the wrapper’s ZERO Sievert profile.
-3. Quit the game. In Finder, double-click [Install Queued Mods.command](Install%20Queued%20Mods.command) in this folder. It opens Terminal and shows the requested IDs. Confirm with **y**. Press Return for anonymous access or enter your Steam login name to authorize missing downloads through SteamCMD. Cached items need no login. If you use custom `INSTALL_DIR` or `SIKARUGIR_APP` settings, run the command with the same environment from Terminal.
-4. Reopen the game and enable the new mods under **Mods → Installed**. Only install mods you trust. Downloads never subscribe you. If Steam denies anonymous access, the queue remains available to retry with authentication.
+2. Choose a mod you trust and click **Install**. The game checks its Workshop cache first. If the files are missing, it requests that Workshop ID through SteamCMD without subscribing.
+3. On the first download, Terminal opens for a separate Workshop sign-in. Enter your Steam account name, then enter your password and approve Steam Guard directly with SteamCMD if prompted. Return to the Mods screen and wait for the download. If the session expires, click **Retry** to sign in again.
+4. Click **Load mods**, then check **Installed** and turn the mod on if needed. You can stay in the game. Install one mod at a time. Quit before updating existing mods or replacing ZS+.
+
+The Sikarugir wrapper starts the helper when you open **Mods**. It exits a few seconds after you leave the menu, allowing an active install to finish. The helper requires the patched wrapper even if another launcher shares the same VM.
+
+For downloads, install macOS SteamCMD in `~/SteamCMD` or set `STEAMCMD` to the full path of `steamcmd.sh` when applying the patch. The account must have access to the item. Browsing and installing cached items require neither SteamCMD nor a login.
+
+The helper keeps its own SteamCMD files and account name under `~/Library/Application Support/windows-steam-mac/Workshop/1782120/`. It ignores `STEAM_USER` and starts with a separate home directory from the game downloader. SteamCMD manages its own saved session. Keep this folder private. To switch accounts, quit the game, wait for any download to finish, and move that folder aside in Finder. The next uncached download prompts for a new sign-in.
 
 Discover reads the public [Workshop](https://steamcommunity.com/app/1782120/workshop/) page data, including short descriptions and ratings. It uses the game’s HTTP events and preview cache. Steam can change its web format. Dev Picks uses the public file details endpoint. This feature does not enable Steam Cloud, account subscriptions or the Steam overlay.
 
@@ -103,13 +109,13 @@ Rerun `--sikarugir --discover` to update the patch. The installer records the VM
 ./games/zero-sievert/install.sh --sikarugir --remove-discover
 ```
 
-Reapply Discover after updating ZS+. If the active VM or backup has changed, the installer stops to avoid overwriting it. Keep the matching backup and `.zero-sievert/state.json` together. Removing Discover leaves the queue and installed mods in place.
+Reapply Discover after updating ZS+. If the active VM or backup has changed, the installer stops to avoid overwriting it. Keep the matching backup and `.zero-sievert/state.json` together. Removing Discover removes the wrapper helper and leaves installed mods and the separate Workshop session in place.
 
 ## Choose mods by Workshop ID
 
 Browse the [ZERO Sievert Workshop](https://steamcommunity.com/app/1782120/workshop/) in a browser. Copy the number after `?id=` on an item's page. For Sikarugir, quit the game and run, for example, `./games/zero-sievert/install.sh --sikarugir --mods-only --mod 3494318014` for a cached item. For missing items, see [download by ID](#download-by-id-without-subscribing).
 
-Use **Mods → Installed** to enable local mods. Both launchers use Goldberg, which can show “Cloud on” without a live Steam connection. That label does not confirm online save backups. Without the [Discover patch](#in-game-workshop), Goldberg does not fetch the live catalog. Optional SteamCMD authentication applies only to the installer.
+Use **Mods → Installed** to enable local mods. Both launchers use Goldberg, which can show “Cloud on” without a live Steam connection. That label does not confirm online save backups. Without the [Discover patch](#in-game-workshop), Goldberg does not fetch the live catalog.
 
 The default cache is `$INSTALL_DIR/steamapps/workshop/content/1782120/`. Each item is a folder named after its ID. For example, the Questline Enabler folder contains `3494318014/meta.ini` and `3494318014/init.script`. Use `--source` to specify another parent directory with the same layout.
 
@@ -153,7 +159,7 @@ STEAM_USER=your_account ./games/zero-sievert/install.sh --mods-only --mod 349431
 STEAM_USER=your_account ./games/zero-sievert/install.sh --mods-only --mods my-mods.json --download --auth
 ```
 
-The installer sends one `workshop_download_item` command per missing ID. It skips login if all selected IDs are cached. It never subscribes, unsubscribes, requests your subscription list or updates the game depot in this mode. Access depends on Steam granting that account access to the item. A failed batch stops before mod installation. SteamCMD can retain downloads and its own login cache. The installer stores no login in either JSON file.
+The installer sends one `workshop_download_item` command per missing ID. It skips login if all selected IDs are cached. It never subscribes, unsubscribes, requests your subscription list or updates the game depot in this mode. Access depends on Steam granting that account access to the item. A failed batch stops before mod installation. Workshop downloads run in a temporary SteamCMD directory with a fresh home and download library. This keeps the game installer’s saved session separate. Only completed items from a successful batch move into the game cache. The temporary session is discarded after the command, so explicit authentication can require a new login each time. The separate depot and subscription commands retain their existing behavior. The installer stores no login in either JSON file.
 
 ### Other optional actions
 
@@ -165,7 +171,7 @@ STEAM_USER=your_account ./games/zero-sievert/install.sh --import-subscriptions s
 
 The depot command runs the separate download and validation helper and then exits. It can overwrite customized depot files. Run local setup afterward. Subscription lookup displays IDs or writes a new portable list without applying it. Review the list before selecting it with `--mods`. Neither the list nor the installation state contains the account name.
 
-To request missing IDs anonymously, add `--download` to an explicit selection, for example `./games/zero-sievert/install.sh --mods-only --mod 3469706039 --download`. This never falls back to a personal login. In local trials Steam denied anonymous downloads of Stackable Grenades and Questline Enabler with a missing depot key. Use the existing cache or `--source` with available local files in that case.
+To request missing IDs anonymously, add `--download` to an explicit selection, for example `./games/zero-sievert/install.sh --mods-only --mod 3469706039 --download`. This never falls back to a personal login. Steam reported a missing depot key for all 19 items in a local anonymous test, including Stackable Grenades, Questline Enabler and ZS+. Public listings do not guarantee file access. Use the existing cache or `--source` with available local files in that case.
 
 ## Recovery
 

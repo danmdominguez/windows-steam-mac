@@ -3,6 +3,7 @@ import os
 import plistlib
 from pathlib import Path
 import shutil
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -399,8 +400,18 @@ class Installer(unittest.TestCase):
 
     def test_optional_actions(self):
         command = self.game.parent / "steamcmd"
+        (self.game.parent / "game-login").touch()
+        (self.game.parent / "config").mkdir()
         command.write_text("""#!/bin/bash
-echo "$*" >> "$HOME/calls"
+set -eu
+echo "$*" >> CALL_LOG
+case "$*" in
+  *workshop_download_item*)
+    test ! -e "$HOME/game-login"
+    test ! -e "$PWD/config"
+    test -z "${STEAM_USER:-}"
+    test "$PWD" = "$(dirname "$0")" ;;
+esac
 case "$*" in
   *"+login unused-account +workshop_status 1782120 +quit")
     echo 'Local workshop items for App 1782120:'
@@ -418,7 +429,7 @@ case "$*" in
     touch "$INSTALL_DIR/steamapps/appmanifest_1782120.acf" ;;
   *) exit 3 ;;
 esac
-""")
+""".replace("CALL_LOG", shlex.quote(str(self.game.parent / "calls"))))
         command.chmod(0o755)
         def run(*args):
             return self.cli(*args, STEAMCMD=str(command))
@@ -445,10 +456,15 @@ esac
     def test_authenticated_download_by_id(self):
         (self.game / "ZERO Sievert.exe").touch()
         command = self.game.parent / "steamcmd"
+        (self.game.parent / "game-login").touch()
+        (self.game.parent / "config").mkdir()
         calls = self.game.parent / "calls"
         command.write_text("""#!/bin/bash
 set -eu
-printf '%s\\n' "$@" >> "$HOME/calls"
+printf '%s\\n' "$@" >> CALL_LOG
+test ! -e "$HOME/game-login"
+test ! -e "$PWD/config"
+test "$PWD" = "$(dirname "$0")"
 if [ -n "${STEAM_USER:-}" ]; then exit 5; fi
 for id in 123 789; do
     dir="$INSTALL_DIR/steamapps/workshop/content/1782120/$id"
@@ -456,7 +472,7 @@ for id in 123 789; do
     echo "name=Download$id" > "$dir/meta.ini"
     echo "Success. Downloaded item $id to example"
 done
-""")
+""".replace("CALL_LOG", shlex.quote(str(self.game.parent / "calls"))))
         command.chmod(0o755)
         self.mod("Already cached", "456")
         ids = self.game.parent / "mods.json"
@@ -470,8 +486,11 @@ done
         self.assertFalse(calls.exists())
         proc = run("test_user")
         self.assertEqual(proc.returncode, 0, proc.stderr)
+        library = Path(calls.read_text().splitlines()[3])
+        self.assertEqual(library.parent.parent, self.content.resolve())
+        self.assertFalse(library.exists())
         expected = ["+@sSteamCmdForcePlatformType", "windows", "+force_install_dir",
-                    str(self.game.resolve()), "+login", "test_user",
+                    str(library), "+login", "test_user",
                     "+workshop_download_item", z.APP, "123", "validate",
                     "+workshop_download_item", z.APP, "789", "validate", "+quit"]
         self.assertEqual(calls.read_text().splitlines(), expected)
@@ -560,22 +579,23 @@ Path(sys.argv[7]).write_bytes(b'FORM'+len(body).to_bytes(4,'little')+body)
         queue = app / z.sikarugir.PROFILE / "discover_queue.json"
         queue.parent.mkdir(parents=True)
         queue.write_text(json.dumps([z.PLUS]))
-        with self.assertRaisesRegex(ValueError, "Unqueue"):
+        with self.assertRaisesRegex(ValueError, "already required for Discover"):
             install_queue.install_queue(app)
         queue.write_text('["123","456"]')
         with patch("builtins.input", return_value="n"):
             install_queue.install_queue(app)
         self.assertTrue(queue.exists())
-        with patch("builtins.input", side_effect=["y", ""]), patch.object(
+        with patch("builtins.input", side_effect=["y"]), patch.object(
                 subprocess, "run", side_effect=subprocess.CalledProcessError(1, "installer")) as call:
             with self.assertRaises(subprocess.CalledProcessError):
                 install_queue.install_queue(app)
             self.assertNotIn("--auth", call.call_args[0][0])
         self.assertTrue(queue.exists())
-        with patch("builtins.input", side_effect=["y", "tester"]), patch.object(subprocess, "run") as call:
+        with patch("builtins.input", side_effect=["y"]), patch.object(subprocess, "run") as call:
             install_queue.install_queue(app)
             self.assertEqual(call.call_args[0][0][1:], ["--sikarugir", "--mods-only", "--download",
-                             "--mod", "123", "--mod", "456", "--auth"])
+                             "--mod", "123", "--mod", "456"])
+            self.assertEqual(call.call_args[1]["env"]["STEAM_USER"], "")
         self.assertFalse(queue.exists())
 
     def test_patch_lifecycle(self):

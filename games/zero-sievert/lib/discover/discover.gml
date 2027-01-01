@@ -126,46 +126,92 @@ function zs_catalog_http(_event) {
     }
 }
 
-function zs_queue() {
-    var _ws = menu_ws();
-    if (!variable_struct_exists(_ws, "install_queue")) {
-        _ws.install_queue = [];
-        var _path = game_save_id + "discover_queue.json";
-        if (file_exists(_path)) {
-            var _buf = buffer_load(_path);
-            if (_buf >= 0) {
-                var _text = buffer_read(_buf, buffer_text);
-                buffer_delete(_buf);
-                try {
-                    var _ids = json_parse(_text);
-                    if (is_array(_ids)) _ws.install_queue = _ids;
-                } catch (_err) {
-                    show_debug_message("Unreadable Discover queue");
+function zs_install_state() {
+    static _state = { key: "", token: "", phase: "", note: "", next: -1, sent: 0, pulse: -1, ready: {} };
+    return _state;
+}
+
+function zs_install_write(_name, _text) {
+    var _buf = buffer_create(string_byte_length(_text), buffer_fixed, 1);
+    buffer_write(_buf, buffer_text, _text);
+    buffer_save(_buf, game_save_id + _name);
+    buffer_delete(_buf);
+}
+
+function zs_install_busy() {
+    var _phase = zs_install_state().phase;
+    return _phase == "starting" || _phase == "busy";
+}
+
+function zs_install_tick() {
+    var _s = zs_install_state();
+    if (current_time < _s.next) return;
+    _s.next = current_time + 250;
+    if (current_time >= _s.pulse) {
+        zs_install_write("zs_menu.txt", string(current_time));
+        _s.pulse = current_time + 750;
+    }
+    if (!zs_install_busy()) return;
+    var _path = game_save_id + "zs_status.json";
+    if (file_exists(_path)) {
+        var _buf = buffer_load(_path);
+        if (_buf >= 0) {
+            var _text = buffer_read(_buf, buffer_text);
+            buffer_delete(_buf);
+            try {
+                var _r = json_parse(_text);
+                if (_r.token == _s.token && _r.item == _s.key) {
+                    _s.phase = _r.phase;
+                    _s.note = _r.note;
+                    if (_s.phase == "ready") {
+                        variable_struct_set(_s.ready, _s.key, true);
+                        global.Mods_Is_Dirty = true;
+                        menu_ws().local_time = -100000;
+                    }
                 }
-            }
+            } catch (_err) { }
         }
     }
-    return _ws.install_queue;
+    if (zs_install_busy() && current_time - _s.sent > (_s.phase == "starting" ? 15000 : 640000)) {
+        _s.phase = "error";
+        _s.note = "Installer timed out. Please retry.";
+    }
 }
 
-function zs_queued(_key) {
-    var _ids = zs_queue();
-    for (var _i = 0; _i < array_length(_ids); ++_i)
-        if (_ids[_i] == _key) return true;
-    return false;
+function zs_install_ready(_key) {
+    var _s = zs_install_state();
+    return variable_struct_exists(_s.ready, _key);
 }
 
-function zs_queue_toggle(_key) {
-    var _ids = zs_queue();
-    var _next = [];
-    for (var _i = 0; _i < array_length(_ids); ++_i)
-        if (_ids[_i] != _key) array_push(_next, _ids[_i]);
-    if (array_length(_ids) == array_length(_next)) array_push(_next, _key);
-    var _json = json_stringify(_next);
-    var _buf = buffer_create(string_byte_length(_json), buffer_fixed, 1);
-    buffer_write(_buf, buffer_text, _json);
-    buffer_save(_buf, game_save_id + "discover_queue.json");
-    buffer_delete(_buf);
-    var _ws = menu_ws();
-    _ws.install_queue = _next;
+function zs_install_allowed(_it) {
+    return !zs_install_busy() && _it.key != "3825131148";
+}
+
+function zs_install_label(_it) {
+    var _s = zs_install_state();
+    if (!is_struct(_it)) return "Install";
+    if (_it.key == "3825131148") return "ZS+ active";
+    if (_it.key == _s.key) {
+        if (zs_install_busy()) return "Installing";
+        if (_s.phase == "error") return "Retry";
+    }
+    return "Install";
+}
+
+function zs_install_note(_it) {
+    var _s = zs_install_state();
+    if (_it.key == _s.key && _s.phase != "ready") return _s.note;
+    if (zs_install_busy()) return "Another install is in progress.";
+    if (_it.key == "3825131148") return "Update ZS+ with the game closed.";
+    return "";
+}
+
+function zs_install_start(_key) {
+    var _s = zs_install_state();
+    _s.key = _key;
+    _s.sent = current_time;
+    _s.token = string(current_time) + "-" + string(get_timer());
+    _s.phase = "starting";
+    _s.note = "Starting installer...";
+    zs_install_write("zs_request.json", json_stringify({ token: _s.token, item: _key }));
 }

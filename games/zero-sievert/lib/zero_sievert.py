@@ -21,10 +21,10 @@ GAME_DIR = Path(__file__).resolve().parents[1]
 SCRIPTS = GAME_DIR.parents[1] / "scripts"
 
 
-def steam(*args):
+def steam(*args, **options):
     # Interactive Steam Guard prompts can arrive without a newline.
     output = bytearray()
-    with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+    with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **options) as proc:
         for block in iter(lambda: proc.stdout.read1(8192), b""):
             output.extend(block)
             sys.stdout.buffer.write(block)
@@ -183,7 +183,20 @@ QLE_ApplyMenu = func(_name){
     old.unlink()
 
 
-def plan_mods(mods, sources, previous, sync, stage):
+def tag_workshop_item(meta, item):
+    text = meta.read_text(encoding="utf-8-sig")
+    section = re.search(r"(?im)^\[leave blank\][ \t]*$", text)
+    if section:
+        before, rest = text[:section.end()], text[section.end():]
+        block, sep, after = rest.partition("\n[")
+        block = re.sub(r"(?im)^workshop_id[ \t]*=.*$", "", block)
+        text = before + "\nworkshop_id=" + item + block + sep + after
+    else:
+        text += "\n[leave blank]\nworkshop_id=" + item + "\n"
+    meta.write_text(text, encoding="utf-8")
+
+
+def plan_mods(mods, sources, previous, sync, stage, tag_new=False):
     existing = {}
     for path in mods.iterdir():
         name = unicodedata.normalize("NFD", path.name).casefold()
@@ -220,6 +233,9 @@ def plan_mods(mods, sources, previous, sync, stage):
             patch_quest(staged / "init.script")
             fingerprints.add(tree(staged))
             adapt_quest_menus(staged, mods.parent)
+        tagged = tag_new or previous.get(item, {}).get("tagged", False)
+        if tagged:
+            tag_workshop_item(staged / "meta.ini", item)
         fingerprint = tree(staged)
         # Saves store folder names in both the enabled list and per-mod data.
         if item in previous:
@@ -235,6 +251,8 @@ def plan_mods(mods, sources, previous, sync, stage):
             raise ValueError(f"Workshop folder collision: {folder}")
         claimed.add(name)
         records[item] = {"folder": folder, "hash": fingerprint}
+        if tagged:
+            records[item]["tagged"] = True
         target = existing.get(name)
         if target and item not in previous and target not in matches:
             raise ValueError(f"Preserving unmanaged folder: {target}")
@@ -477,7 +495,7 @@ def managed(state):
     return set(state.get("mods", {})) | ({PLUS} if state.get("patch") else set())
 
 
-def synchronize(game, state_file, state, ids, *, sync=False, folder=None, save=None):
+def synchronize(game, state_file, state, ids, *, sync=False, folder=None, save=None, new_only=False):
     check_layout(game)
     cache = cached_items(folder or content_dir(game))
     if ids is None:
@@ -493,7 +511,9 @@ def synchronize(game, state_file, state, ids, *, sync=False, folder=None, save=N
     mods.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=state_file.parent) as tmp:
         stage = Path(tmp)
-        records, moves, installs = plan_mods(mods, sources, state.get("mods", {}), sync, stage)
+        records, moves, installs = plan_mods(mods, sources, state.get("mods", {}), sync, stage, tag_new=new_only)
+        if new_only and moves:
+            raise ValueError("Close the game before replacing installed files.")
         if plus and not (game / "VM/ZERO Sievert.exe").is_file():
             raise ValueError("Missing VM/ZERO Sievert.exe")
         active = game / "VM/data.win"
@@ -544,12 +564,28 @@ def export_selection(path, ids):
     print(f"Wrote {len(ids)} Workshop IDs to {path}")
 
 
-def workshop(game, user, *commands):
+def steamcmd_path():
     binary = subprocess.check_output(
         ["/bin/bash", "-c", 'source "$1"; find_steamcmd', "workshop", SCRIPTS / "lib.sh"],
         text=True).strip()
-    return steam(binary, "+@sSteamCmdForcePlatformType", "windows",
+    return Path(binary).resolve()
+
+
+def workshop(game, user, *commands):
+    return steam(steamcmd_path(), "+@sSteamCmdForcePlatformType", "windows",
                  "+force_install_dir", str(game), "+login", user, *commands, "+quit")
+
+
+def copy_steamcmd(binary, client):
+    # Copy the macOS runtime only. No game SteamCMD settings, login files or manifests.
+    shutil.copy2(binary, client / binary.name)
+    if binary.name == "steamcmd.sh":
+        for name in ("steamcmd", "Frameworks", "package", "public", "*.dylib"):
+            for src in binary.parent.glob(name):
+                if src.is_dir():
+                    shutil.copytree(src, client / src.name, symlinks=True)
+                else:
+                    shutil.copy2(src, client / src.name)
 
 
 def download_items(game, ids, *, account=None):
@@ -560,14 +596,33 @@ def download_items(game, ids, *, account=None):
     commands = []
     for item in sorted(ids):
         commands.extend(["+workshop_download_item", APP, item, "validate"])
-    result = workshop(game, account or "anonymous", *commands)
-    done = set(re.findall(r"Success\. Downloaded item ([0-9]+)\b", result))
-    missing = ids - (done & cached_items(content_dir(game)).keys())
-    if missing or "ERROR!" in result:
-        mode = "Authenticated" if account else "Anonymous"
-        hint = "Check Steam access or use --source DIR." if account else (
-            "Use --source DIR or opt into --download --auth. No personal login attempted.")
-        raise ValueError(f"{mode} download incomplete for {sorted(missing or ids)}. {hint}")
+    binary = steamcmd_path()
+    cache = content_dir(game)
+    cache.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=cache, prefix=".download-") as tmp:
+        root = Path(tmp)
+        client, home, library = root / "client", root / "home", root / "library"
+        for directory in (client, home, library):
+            directory.mkdir()
+        copy_steamcmd(binary, client)
+        env = {k: os.environ[k] for k in ("PATH", "USER", "LANG", "TERM", "TMPDIR") if k in os.environ}
+        env.update(HOME=str(home), INSTALL_DIR=str(library))
+        result = steam(client / binary.name, "+@sSteamCmdForcePlatformType", "windows",
+                       "+force_install_dir", str(library), "+login", account or "anonymous",
+                       *commands, "+quit", cwd=client, env=env,
+                       stdin=None if account else subprocess.DEVNULL)
+        done = set(re.findall(r"Success\. Downloaded item ([0-9]+)\b", result))
+        files = cached_items(content_dir(library))
+        missing = ids - (done & files.keys())
+        if missing or "ERROR!" in result:
+            mode = "Authenticated" if account else "Anonymous"
+            raise ValueError(f"{mode} download incomplete for {sorted(missing or ids)}. "
+                             "Use --source DIR with local files. No game login was reused.")
+        for item in sorted(ids):
+            target = plain(cache / item)
+            if target.exists():
+                raise ValueError(f"Workshop cache changed during download: {item}")
+            files[item].rename(target)
 
 
 def options():
@@ -701,8 +756,9 @@ def run(args):
 
     check_layout(game)
     if args.discover or args.remove_discover:
-        with sikarugir.wrapper(game, profile_dir(), True):
-            discover(game, state_file, state, args.remove_discover)
+        with sikarugir.wrapper(game, profile_dir(), True) as app:
+            with sikarugir.workshop_support(app, args.remove_discover):
+                discover(game, state_file, state, args.remove_discover)
         return
     for file in ("ZERO Sievert.exe",) if args.mods_only else ("ZERO Sievert.exe", "steam_api64.dll", "VM/steam_api64.dll"):
         if not plain(game / file).is_file():
