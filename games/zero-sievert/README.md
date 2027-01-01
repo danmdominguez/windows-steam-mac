@@ -103,6 +103,12 @@ The helper keeps its own SteamCMD files and account name under `~/Library/Applic
 
 Discover reads the public [Workshop](https://steamcommunity.com/app/1782120/workshop/) page data, including short descriptions and ratings. It uses the game’s HTTP events and preview cache. Steam can change its web format. Dev Picks uses the public file details endpoint. This feature does not enable Steam Cloud, account subscriptions or the Steam overlay.
 
+### Expert Armorsmith repair dialogue
+
+The Sikarugir Discover patch also handles the **Repair Armor** crash with [Expert Armorsmith & Cultists](https://steamcommunity.com/sharedfiles/filedetails/?id=3473652384) v0.2.1. A mod can register a speaker beyond the end of the game’s repair dialogue list. When that happens the game now displays its localized **Repair armor** label. Speakers with an entry keep their original text. The patch leaves repair pricing, quests, mod files and saves alone.
+
+For an existing ZS+ installation, quit the game and rerun `./games/zero-sievert/install.sh --sikarugir --discover`. Restart through Applications. Installing the mod alone with `--mods-only` does not update the game’s dialogue code. Removing Discover also removes this fallback.
+
 ### Update or remove Discover
 
 Rerun `--sikarugir --discover` to update the patch. The installer records the VM hash and retains the original in `.zero-sievert/before-discover-<hash>.win`. Before updating the game or changing ZS+, quit the game and restore the previous VM with the following command.
@@ -251,6 +257,7 @@ ZS+ needs the VM patch. The installer patches `VM/data.win` and leaves the main 
 | Black screen, or DXVK skips the GPU | Launch with `./games/zero-sievert/launch.sh` from a normal terminal |
 | Mods folder is empty after install | Check `--list-cached` and select IDs with `--mod` |
 | ZS+ is selected and the game still starts the vanilla exe | Select `--mod 3825131148` and inspect the patch log |
+| Repair Armor crashes in `npc_dialogue_get_repair` with a `text_repair` index error | Apply the [Expert Armorsmith repair dialogue update](#expert-armorsmith-repair-dialogue) and restart. |
 | Questline Enabler shows an outdated sidebar warning | Rebuild with `--mods-only --mod 3494318014` and restart the game |
 | Discover or Dev Picks says it could not reach Steam | Check the [Discover setup](#in-game-workshop) and retry. If Steam changes its page format, [browse the Workshop and install by ID](#choose-mods-by-workshop-id). Use **Installed** for local mods. |
 | Boot or menu video fails with `C00D36BB` | Expected. Continue to the main menu |

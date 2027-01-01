@@ -59,6 +59,21 @@ string step = "function menu_mods_leave_step()\n{";
 var page = GetDecompiledText(Data.Code.ByName(mods), context).Replace("\r", "");
 if (!page.Contains(step)) throw new ScriptException("Missing Mods page step");
 group.QueueReplace(mods, page.Replace(step, step + "\n    zs_install_tick();"));
+// Mod speakers (including Expert Armorsmith) can outnumber the NPC's repair lines.
+string repair = "gml_GlobalScript_npc_dialogue_get_repair";
+var lookup = Data.Code.ByName(repair);
+if (lookup == null) throw new ScriptException("Missing NPC repair dialogue lookup.");
+var repairSource = GetDecompiledText(lookup, context).Replace("\r", "");
+const string firstRead = "    var _text = arg0.text_repair[speaker_get_index(arg0.npc_speaker_id)];";
+int readAt = repairSource.IndexOf(firstRead, StringComparison.Ordinal);
+if (readAt < 0 || readAt != repairSource.LastIndexOf(firstRead, StringComparison.Ordinal) ||
+    repairSource.Substring(0, readAt).Contains("arg0.text_repair"))
+    throw new ScriptException("NPC repair dialogue lookup changed. Review the speaker fallback.");
+var fallback = @"    var _speaker = speaker_get_index(arg0.npc_speaker_id);
+    if (_speaker < 0 || _speaker >= array_length(arg0.text_repair))
+        return language_get_string(""npc.interaction.repair_armor"");
+";
+group.QueueReplace(repair, repairSource.Replace(firstRead, fallback + firstRead));
 var dir = Path.GetDirectoryName(ScriptPath);
 group.QueueReplace(extension, File.ReadAllText(Path.Combine(dir, "discover.gml")));
 group.QueueReplace(menu, source);

@@ -65,7 +65,7 @@ Details: [games/forestrike/](games/forestrike/)
 
 Put the Windows files in `~/Games/ZERO Sievert` or export `INSTALL_DIR`. For a double-clickable app with its own saves, follow the [Sikarugir setup](games/zero-sievert/#sikarugir-setup) and run `./games/zero-sievert/install.sh --sikarugir`. Open **ZERO Sievert (Sikarugir)** in Finder’s Applications folder. The installer creates a shortcut to the wrapper in `~/Applications/Sikarugir/` and prints the launch path.
 
-With ZS+ and Sikarugir, [enable live Discover and Dev Picks](games/zero-sievert/#in-game-workshop) to browse inside the game without signing in. Select **Install** to add a mod while playing. Cached mods install locally. New downloads use a separate SteamCMD sign-in and never subscribe you.
+With ZS+ and Sikarugir, [enable live Discover and Dev Picks](games/zero-sievert/#in-game-workshop) to browse inside the game without signing in. Select **Install** to add a mod while playing. Cached mods install locally. New downloads use a separate SteamCMD sign-in and never subscribe you. The patch also includes the [Expert Armorsmith repair dialogue fix](games/zero-sievert/#expert-armorsmith-repair-dialogue).
 
 You can also browse the [ZERO Sievert Workshop](https://steamcommunity.com/app/1782120/workshop/) in a browser, [install mods by ID](games/zero-sievert/#choose-mods-by-workshop-id), then manage them in **Mods → Installed**.
 
