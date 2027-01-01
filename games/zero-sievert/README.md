@@ -78,11 +78,38 @@ Place the Windows game files, including the VM directory, in `~/Games/ZERO Sieve
 
 For a first graphics setup, run `INSTALL_METALVULKAN=1 ./games/zero-sievert/install.sh`. This modifies the shared Wine app and prefix. Other games can be affected. The installer may fetch missing Goldberg or graphics dependencies. It never updates the game depot or looks up subscriptions during local installation.
 
+## In-game Workshop
+
+For a configured Sikarugir wrapper running ZS+, quit ZERO Sievert and run this once from the repository root.
+
+```bash
+./games/zero-sievert/install.sh --sikarugir --discover
+```
+
+This uses the UndertaleModCli archive in the locally cached ZS+ Workshop item `3825131148/Windows/`. Keep that item in the [default cache](#choose-mods-by-workshop-id). The installer patches the existing `VM/data.win`, including installations where ZS+ predates the installer. All launchers sharing that VM see the change. The regular game executable stays unchanged.
+
+1. Open **ZERO Sievert (Sikarugir)** in Applications. Use **Mods → Discover** to browse, search, sort and filter by category. **Dev Picks** looks up the IDs selected by the game developers. Browsing uses public Steam pages and requires no sign-in.
+2. Select **Queue install** on an uninstalled item. Use **Unqueue** to remove it. Selections persist in `discover_queue.json` in the wrapper’s ZERO Sievert profile.
+3. Quit the game. In Finder, double-click [Install Queued Mods.command](Install%20Queued%20Mods.command) in this folder. It opens Terminal and shows the requested IDs. Confirm with **y**. Press Return for anonymous access or enter your Steam login name to authorize missing downloads through SteamCMD. Cached items need no login. If you use custom `INSTALL_DIR` or `SIKARUGIR_APP` settings, run the command with the same environment from Terminal.
+4. Reopen the game and enable the new mods under **Mods → Installed**. Only install mods you trust. Downloads never subscribe you. If Steam denies anonymous access, the queue remains available to retry with authentication.
+
+Discover reads the public [Workshop](https://steamcommunity.com/app/1782120/workshop/) page data, including short descriptions and ratings. It uses the game’s HTTP events and preview cache. Steam can change its web format. Dev Picks uses the public file details endpoint. This feature does not enable Steam Cloud, account subscriptions or the Steam overlay.
+
+### Update or remove Discover
+
+Rerun `--sikarugir --discover` to update the patch. The installer records the VM hash and retains the original in `.zero-sievert/before-discover-<hash>.win`. Before updating the game or changing ZS+, quit the game and restore the previous VM with the following command.
+
+```bash
+./games/zero-sievert/install.sh --sikarugir --remove-discover
+```
+
+Reapply Discover after updating ZS+. If the active VM or backup has changed, the installer stops to avoid overwriting it. Keep the matching backup and `.zero-sievert/state.json` together. Removing Discover leaves the queue and installed mods in place.
+
 ## Choose mods by Workshop ID
 
 Browse the [ZERO Sievert Workshop](https://steamcommunity.com/app/1782120/workshop/) in a browser. Copy the number after `?id=` on an item's page. For Sikarugir, quit the game and run, for example, `./games/zero-sievert/install.sh --sikarugir --mods-only --mod 3494318014` for a cached item. For missing items, see [download by ID](#download-by-id-without-subscribing).
 
-Use **Mods → Installed** to enable local mods. Both launchers use Goldberg, which can show “Cloud on” without a live Steam connection. That label does not confirm online save backups. Discover and Dev Picks can report “Couldn't reach Steam” because Goldberg does not fetch the live catalog. Optional SteamCMD authentication applies only to the installer.
+Use **Mods → Installed** to enable local mods. Both launchers use Goldberg, which can show “Cloud on” without a live Steam connection. That label does not confirm online save backups. Without the [Discover patch](#in-game-workshop), Goldberg does not fetch the live catalog. Optional SteamCMD authentication applies only to the installer.
 
 The default cache is `$INSTALL_DIR/steamapps/workshop/content/1782120/`. Each item is a folder named after its ID. For example, the Questline Enabler folder contains `3494318014/meta.ini` and `3494318014/init.script`. Use `--source` to specify another parent directory with the same layout.
 
@@ -217,5 +244,5 @@ ZS+ needs the VM patch. The installer patches `VM/data.win` and leaves the main 
 | Mods folder is empty after install | Check `--list-cached` and select IDs with `--mod` |
 | ZS+ is selected and the game still starts the vanilla exe | Select `--mod 3825131148` and inspect the patch log |
 | Questline Enabler shows an outdated sidebar warning | Rebuild with `--mods-only --mod 3494318014` and restart the game |
-| Discover or Dev Picks says it could not reach Steam | [Browse the Workshop and install by ID](#choose-mods-by-workshop-id). Use **Installed** for local mods. |
+| Discover or Dev Picks says it could not reach Steam | Check the [Discover setup](#in-game-workshop) and retry. If Steam changes its page format, [browse the Workshop and install by ID](#choose-mods-by-workshop-id). Use **Installed** for local mods. |
 | Boot or menu video fails with `C00D36BB` | Expected. Continue to the main menu |

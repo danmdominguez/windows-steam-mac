@@ -65,7 +65,9 @@ Details: [games/forestrike/](games/forestrike/)
 
 Put the Windows files in `~/Games/ZERO Sievert` or export `INSTALL_DIR`. For a double-clickable app with its own saves, follow the [Sikarugir setup](games/zero-sievert/#sikarugir-setup) and run `./games/zero-sievert/install.sh --sikarugir`. Open **ZERO Sievert (Sikarugir)** in Finder’s Applications folder. The installer creates a shortcut to the wrapper in `~/Applications/Sikarugir/` and prints the launch path.
 
-Browse the [ZERO Sievert Workshop](https://steamcommunity.com/app/1782120/workshop/) in a browser, [install mods by ID](games/zero-sievert/#choose-mods-by-workshop-id), then manage them in **Mods → Installed**.
+With ZS+ and Sikarugir, [enable live Discover and Dev Picks](games/zero-sievert/#in-game-workshop) to browse inside the game without signing in. You can queue mods there and double-click **Install Queued Mods.command** after quitting.
+
+You can also browse the [ZERO Sievert Workshop](https://steamcommunity.com/app/1782120/workshop/) in a browser, [install mods by ID](games/zero-sievert/#choose-mods-by-workshop-id), then manage them in **Mods → Installed**.
 
 The Sikarugir wrapper follows the Mac’s default playback device. To upgrade an existing app, quit the game and run `./games/zero-sievert/install.sh --sikarugir --wrapper-only`. See [audio routing and rollback](games/zero-sievert/#follow-the-mac-audio-output).
 

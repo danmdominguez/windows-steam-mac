@@ -13,6 +13,7 @@ import zipfile
 GAME_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(GAME_DIR / "lib"))
 import zero_sievert as z
+import install_queue
 
 
 def data(tag):
@@ -510,6 +511,72 @@ import sys
 body = Path(sys.argv[3]).read_bytes()[8:] + b'zsmp_game_signature' + Path(sys.argv[5]).read_bytes()
 Path(sys.argv[7]).write_bytes(b'FORM'+len(body).to_bytes(4,'little')+body)
 """)
+
+    def test_discover_lifecycle(self):
+        self.setup_plus()
+        with self.assertRaisesRegex(ValueError, "Install ZS"):
+            z.discover(self.game, self.state, {}, False)
+        state = self.sync({z.PLUS})
+        original = self.active.read_bytes()
+        z.discover(self.game, self.state, state, False)
+        installed = self.active.read_bytes()
+        self.assertNotEqual(installed, original)
+        with patch.object(subprocess, "run", side_effect=AssertionError):
+            updated = self.sync(None)
+            z.discover(self.game, self.state, updated, False)
+        with self.assertRaisesRegex(ValueError, "Remove Discover"):
+            self.sync({z.PLUS})
+        self.active.write_bytes(installed.replace(b"first", b"other"))
+        with self.assertRaisesRegex(ValueError, "VM changed"):
+            z.discover(self.game, self.state, updated, True)
+        self.active.write_bytes(installed)
+        backup = next(self.state.parent.glob("before-discover-*.win"))
+        backup.write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "backup missing or changed"):
+            z.discover(self.game, self.state, updated, True)
+        backup.write_bytes(original)
+        z.discover(self.game, self.state, updated, True)
+        self.assertEqual(self.active.read_bytes(), original)
+        self.assertEqual(json.loads(self.state.read_text()), state)
+        with self.assertRaisesRegex(ValueError, "No managed"):
+            z.discover(self.game, self.state, state, True)
+        self.active.write_bytes(installed)
+        with self.assertRaisesRegex(ValueError, "Untracked Discover"):
+            z.discover(self.game, self.state, state, False)
+
+    def test_discover_rejects_unchanged_output(self):
+        self.setup_plus()
+        state = self.sync({z.PLUS})
+        original = self.active.read_bytes()
+        self.wine.write_text('#!/bin/sh\ncp "$3" "$7"\n')
+        with self.assertRaisesRegex(ValueError, "patch rejected"):
+            z.discover(self.game, self.state, state, False)
+        self.assertEqual(original, self.active.read_bytes())
+        self.assertEqual(json.loads(self.state.read_text()), state)
+        self.assertIn("Use --sikarugir", self.cli("--discover", "--mod", "123").stderr)
+
+    def test_discover_queue(self):
+        app = self.game / "Wrapper.app"
+        queue = app / z.sikarugir.PROFILE / "discover_queue.json"
+        queue.parent.mkdir(parents=True)
+        queue.write_text(json.dumps([z.PLUS]))
+        with self.assertRaisesRegex(ValueError, "Unqueue"):
+            install_queue.install_queue(app)
+        queue.write_text('["123","456"]')
+        with patch("builtins.input", return_value="n"):
+            install_queue.install_queue(app)
+        self.assertTrue(queue.exists())
+        with patch("builtins.input", side_effect=["y", ""]), patch.object(
+                subprocess, "run", side_effect=subprocess.CalledProcessError(1, "installer")) as call:
+            with self.assertRaises(subprocess.CalledProcessError):
+                install_queue.install_queue(app)
+            self.assertNotIn("--auth", call.call_args[0][0])
+        self.assertTrue(queue.exists())
+        with patch("builtins.input", side_effect=["y", "tester"]), patch.object(subprocess, "run") as call:
+            install_queue.install_queue(app)
+            self.assertEqual(call.call_args[0][0][1:], ["--sikarugir", "--mods-only", "--download",
+                             "--mod", "123", "--mod", "456", "--auth"])
+        self.assertFalse(queue.exists())
 
     def test_patch_lifecycle(self):
         self.setup_plus()

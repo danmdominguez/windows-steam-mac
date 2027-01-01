@@ -264,8 +264,7 @@ def check_layout(game):
         raise ValueError(f"Move conflicting VM mods aside first: {link}")
 
 
-def patched(path):
-    marker = b"zsmp_game_signature"
+def patched(path, marker=b"zsmp_game_signature"):
     with plain(path).open("rb") as stream:
         header = stream.read(12)
         size = path.stat().st_size
@@ -342,6 +341,63 @@ def patch_vm(game, source, prior, stage, sync):
     if digest(active) != current or digest(backup) != base:
         raise ValueError("VM data changed while patching")
     return dict(inputs, output=digest(output)), output
+
+
+def discover(game, state_file, state, remove):
+    active = plain(game / "VM/data.win")
+    prior = state.get("discover")
+    if remove and not prior:
+        raise ValueError("No managed Discover patch to remove.")
+    if not patched(active):
+        raise ValueError("Install ZS+ before enabling Discover.")
+    current = digest(active)
+    marker = b"gml_GlobalScript_zs_discover"
+    if prior and current != prior["output"]:
+        raise ValueError("VM changed since Discover installation. Leaving it untouched.")
+    if not prior and patched(active, marker):
+        raise ValueError("Untracked Discover patch. Restore your pre-Discover VM first.")
+    original = prior["original"] if prior else current
+    if not re.fullmatch("[0-9a-f]{64}", original):
+        raise ValueError("Invalid Discover backup identifier")
+    root = state_file.parent
+    root.mkdir(exist_ok=True)
+    backup = plain(root / f"before-discover-{original}.win")
+    script = Path(__file__).with_name("discover") / "discover.csx"
+    version = tree(script.parent)
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        stage = Path(tmp)
+        if not prior and not backup.exists():
+            shutil.copyfile(active, stage / "original.win")
+            (stage / "original.win").rename(backup)
+        if not backup.is_file() or digest(backup) != original:
+            raise ValueError("Discover VM backup missing or changed.")
+        output = stage / "data.win"
+        updated = dict(state)
+        if remove:
+            shutil.copyfile(backup, output)
+            del updated["discover"]
+        else:
+            if prior and prior["version"] == version:
+                print("Discover already installed.")
+                return
+            archive = content_dir(game) / PLUS / "Windows/UTMT_CLI_v0.9.2.0-Windows.zip"
+            with zipfile.ZipFile(archive) as zf:
+                zf.extractall(stage / "tool")
+            cli, = (stage / "tool").rglob("UndertaleModCli.exe")
+            with tempfile.NamedTemporaryFile(dir=root, prefix="discover-", suffix=".log",
+                                             delete=False) as log:
+                print(f"Installing Discover. Log: {log.name}", flush=True)
+                result = subprocess.run([os.environ["WINE"], cli, "load", backup, "-s",
+                                         script, "-o", output, "-f"], stdin=subprocess.DEVNULL,
+                                        stdout=log, stderr=subprocess.STDOUT)
+            if (result.returncode or not output.is_file() or not patched(output, marker)
+                    or not patched(output)):
+                raise ValueError(f"Discover patch rejected. See {log.name}")
+            updated["discover"] = dict(original=original, version=version, output=digest(output))
+        if digest(active) != current or digest(backup) != original:
+            raise ValueError("VM data changed during Discover setup.")
+        commit(state_file, updated, [active], [(output, active)], stage)
+        print("Discover removed." if remove else "Discover installed.")
 
 
 def commit(state_file, state, moves, installs, stage):
@@ -426,6 +482,8 @@ def synchronize(game, state_file, state, ids, *, sync=False, folder=None, save=N
     cache = cached_items(folder or content_dir(game))
     if ids is None:
         ids = managed(state).intersection(cache)
+        if state.get("discover"):
+            ids.discard(PLUS)
     missing = ids - cache.keys()
     if missing:
         raise ValueError(f"Missing local Workshop IDs {sorted(missing)}. Supply --source DIR containing ID folders.")
@@ -443,6 +501,8 @@ def synchronize(game, state_file, state, ids, *, sync=False, folder=None, save=N
             print("Keeping existing untracked ZS+ patch. Version unknown. "
                   "Restore matching original VM/data.win to apply a new patch.", file=sys.stderr)
             plus = None
+        if state.get("discover") and state.get("patch") and (plus or sync):
+            raise ValueError("Remove Discover with --sikarugir --remove-discover before updating or removing ZS+.")
         patch, output = patch_vm(game, plus, state.get("patch"), stage, sync)
         if output:
             active = game / "VM/data.win"
@@ -455,7 +515,7 @@ def synchronize(game, state_file, state, ids, *, sync=False, folder=None, save=N
             link.symlink_to("../Mods")
         if plus or QUEST in sources:
             save_files(plus, save)
-        updated = dict(mods=records, patch=patch)
+        updated = dict(state, mods=records, patch=patch)
         commit(state_file, updated, moves, installs, stage)
         print(f"Managed mods: {len(records)}. Workshop folders processed: {len(sources)}.")
 
@@ -514,6 +574,8 @@ def options():
     parser = argparse.ArgumentParser(prog="install.sh", description="Configure local ZERO Sievert files.")
     parser.add_argument("game", type=Path, help=argparse.SUPPRESS)
     action = parser.add_mutually_exclusive_group()
+    action.add_argument("--discover", action="store_true", help="Enable live Workshop browsing on an existing Sikarugir ZS+ VM")
+    action.add_argument("--remove-discover", action="store_true", help="Restore the pre-Discover VM")
     action.add_argument("--list-mods", action="store_true", help="List installed folders and managed IDs")
     action.add_argument("--list-cached", action="store_true", help="List available local IDs")
     action.add_argument("--export-mods", type=Path, metavar="FILE", help="Write identified installed IDs to a new file")
@@ -534,6 +596,9 @@ def options():
     args = parser.parse_args()
     standalone = any((args.list_mods, args.list_cached, args.export_mods, args.list_subscriptions,
                       args.import_subscriptions, args.download_depot))
+    if (args.discover or args.remove_discover) and (not args.sikarugir or args.source or args.vanilla
+            or args.wrapper_only or args.mod or args.mods or args.mods_only or args.sync or args.download):
+        parser.error("Use --sikarugir with --discover or --remove-discover alone")
     if args.wrapper_only and (not args.sikarugir or args.source or args.vanilla):
         parser.error("--wrapper-only requires --sikarugir without other setup options")
     if (standalone or args.vanilla or args.wrapper_only) and any((args.mod, args.mods, args.mods_only, args.sync, args.download)):
@@ -635,6 +700,10 @@ def run(args):
         return
 
     check_layout(game)
+    if args.discover or args.remove_discover:
+        with sikarugir.wrapper(game, profile_dir(), True):
+            discover(game, state_file, state, args.remove_discover)
+        return
     for file in ("ZERO Sievert.exe",) if args.mods_only else ("ZERO Sievert.exe", "steam_api64.dll", "VM/steam_api64.dll"):
         if not plain(game / file).is_file():
             raise ValueError(f"Missing {game / file}. Supply Windows files via INSTALL_DIR or use --download-depot separately.")

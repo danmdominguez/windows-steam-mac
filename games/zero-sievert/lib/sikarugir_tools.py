@@ -38,12 +38,13 @@ def stage(job, args):
         shutil.copyfile("steam_api64.dll", job / "steam_api64.dll")
         return "generate.exe steam_api64.dll", "steam_interfaces.txt", Path("steam_interfaces.txt")
     if (exe.name == "UndertaleModCli.exe" and len(args) == 8 and
-            args[1::2] == ["load", "-s", "-o", "-f"] and Path(args[4]).name == "zsmp_patch_vm.csx"):
+            args[1::2] == ["load", "-s", "-o", "-f"] and
+            Path(args[4]).name in ("zsmp_patch_vm.csx", "discover.csx")):
         (job / "tool").symlink_to(exe.parent)
         (job / "patch").symlink_to(Path(args[4]).resolve().parent)
         shutil.copyfile(args[2], job / "base.win")
         command = (r"tool\UndertaleModCli.exe load %CD%\base.win "
-                   r"-s %CD%\patch\zsmp_patch_vm.csx -o %CD%\result.win -f")
+                   rf"-s %CD%\patch\{Path(args[4]).name} -o %CD%\result.win -f")
         return command, "result.win", Path(args[6])
     raise ValueError(f"Unsupported Sikarugir setup command: {exe.name}")
 
